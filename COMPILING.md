@@ -50,6 +50,67 @@ find . -path '*/build/libs/*.jar' -not -name '*-sources.jar' -not -name '*-dev.j
 
 依赖 Architectury、ClothConfig、Curios、DragonLib 等库模组的子项目通常会自动下载，无需先编译。
 
+## 完整模组列表
+
+当前仓库包含以下子项目（按字母排序）。标记为 **已修改** 的是本项目中做了代码级优化的模组。
+
+| 模组 | 类型 | 适用端 | 是否修改 | 说明 |
+|------|------|--------|---------|------|
+| `AIImprovements` | 优化 | 服务端 | 否 | AI 行为简化 |
+| `AllTheLeaks` | 优化 | 双端 | 否 | 内存泄漏修复 |
+| `AlmostUnified` | 工具 | 服务端 | 否 | 统一矿物/配方 |
+| `AlternateCurrent` | 优化 | 服务端 | 否 | 红石线路优化 |
+| `Amber` | 库 | 双端 | 否 | 辅助库 |
+| `Architectury` | 库 | 双端 | 否 | 多平台 API |
+| `CCTweaked` | 玩法 | 服务端 | **是** | 计算机模组；已做线程限制与无玩家降频 |
+| `Chunky` | 工具 | 服务端 | 否 | 预生成区块 |
+| `ClothConfig` | 库 | 双端 | 否 | 配置界面/API |
+| `Clumps` | 优化 | 服务端 | 否 | 合并经验球 |
+| `ConstructionWandKOTS` | 玩法 | 双端 | 否 | 建筑杖 |
+| `Create` | 内容 | 双端 | **是** | 机械动力；已做碰撞裁剪、KineticNetwork 缓存 |
+| `CreateAeronautics` | 内容 | 双端 | 否 | Create 航空 |
+| `CreateBigCannons` | 内容 | 双端 | **是** | Create 大炮；已做弹片上限、弹体加载限制 |
+| `CreateRailwaysNavigator` | 内容 | 双端 | 否 | 铁路导航 |
+| `Curios` | 库 | 双端 | 否 | 饰品栏 API |
+| `DragonLib` | 库 | 双端 | 否 | Create Railways Navigator 依赖 |
+| `FastFurnace` | 优化 | 服务端 | 否 | 熔炉性能优化 |
+| `FastSuite` | 优化 | 服务端 | 否 | 配方匹配优化 |
+| `FastWorkbench` | 优化 | 服务端 | 否 | 工作台性能优化 |
+| `FerriteCore` | 优化 | 双端 | 否 | 内存占用优化 |
+| `ForgeConfigAPIPort` | 库 | 双端 | 否 | 配置 API 移植 |
+| `KotlinForForge` | 库 | 双端 | 否 | Kotlin 运行时 |
+| `Ksyxis` | 优化 | 服务端 | 否 | 出生点区块优化 |
+| `LazyDFU` | 优化 | 客户端 | 否 | 延迟数据修复 |
+| `LetMeDespawn` | 优化 | 服务端 | 否 | 强制清理持久化生物 |
+| `Liteminer` | 玩法 | 双端 | 否 | 连锁采集 |
+| `Lithium` | 优化 | 双端 | 否 | 底层性能优化 |
+| `ModernFix` | 优化 | 双端 | 否 | 启动/内存优化 |
+| `Neruina` | 工具 | 服务端 | 否 | 实体崩溃保护 |
+| `NetMusic` | 内容 | 双端 | **是** | 网络音乐；已做音频缓冲池化 |
+| `NetMusicAdvancedPlayer` | 内容 | 双端 | 否 | 高级音乐播放器 |
+| `NetMusicList` | 内容 | 双端 | **是** | 网络音乐列表；已做 LRU + TTL 缓存 |
+| `Noisium` | 优化 | 服务端 | 否 | 噪声生成优化 |
+| `PacketFixer` | 优化 | 双端 | 否 | 网络包修复 |
+| `RitchiesProjectileLib` | 库 | 双端 | 否 | 弹道/实体库 |
+| `Sable` | 库 | 双端 | 否 | 物理引擎，Create Aeronautics 依赖 |
+| `Searchables` | 库 | 客户端 | 否 | 搜索框库 |
+| `Sepals` | 优化 | 服务端 | 否 | 生物 AI 优化 |
+| `ServerCore` | 优化 | 服务端 | 否 | 服务端综合优化 |
+| `SmoothChunkSave` | 优化 | 服务端 | 否 | 区块保存平滑化 |
+| `WorldEdit` | 工具 | 服务端 | **是** | 建筑编辑；已设默认 50 万方块上限 |
+| `ZstdMc` | 优化 | 双端 | **是** | 网络压缩；已恢复原生 Zstd、缓冲池化 |
+| `cbcperipheral` | 内容 | 服务端 | 否 | Create Big Cannons 的 CC 外设 |
+
+### 已删除的模组
+
+以下模组已从本仓库移除，因为与现有模组重复、不适合服务端或缺少源码：
+
+- `RadiumReforged`：与 `Lithium` 功能重复，mixin 冲突风险高
+- `C2ME`：多线程区块，对 6GB 内存手机服务端压力过大
+- `Connectivity`：空目录，无源码
+- `rrls`：纯客户端
+- `AcceleratedRendering`：纯客户端
+
 ## 特殊子项目说明
 
 ### ZstdMc
