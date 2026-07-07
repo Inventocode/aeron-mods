@@ -25,9 +25,21 @@ public class ContraptionHandler {
 	public static WorldAttached<Map<Integer, WeakReference<AbstractContraptionEntity>>> loadedContraptions;
 	static WorldAttached<List<AbstractContraptionEntity>> queuedAdditions;
 
+	private static final long LOW_MEMORY_THRESHOLD = 2L * 1024 * 1024 * 1024;
+
 	static {
 		loadedContraptions = new WorldAttached<>($ -> new HashMap<>());
 		queuedAdditions = new WorldAttached<>($ -> ObjectLists.synchronize(new ObjectArrayList<>()));
+	}
+
+	private static boolean isLowMemory() {
+		long maxMemory = Runtime.getRuntime().maxMemory();
+		return maxMemory > 0 && maxMemory < LOW_MEMORY_THRESHOLD;
+	}
+
+	private static int getCollisionCullDistance() {
+		// 低内存/手机端：只处理玩家附近的碰撞，降低 tick 开销
+		return isLowMemory() ? 48 : 96;
 	}
 
 	public static void tick(Level world) {
@@ -37,6 +49,9 @@ public class ContraptionHandler {
 		for (AbstractContraptionEntity contraptionEntity : queued)
 			map.put(contraptionEntity.getId(), new WeakReference<>(contraptionEntity));
 		queued.clear();
+
+		boolean lowMemory = isLowMemory();
+		int cullDistance = getCollisionCullDistance();
 
 		Collection<WeakReference<AbstractContraptionEntity>> values = map.values();
 		for (Iterator<WeakReference<AbstractContraptionEntity>> iterator = values.iterator(); iterator.hasNext();) {
@@ -48,6 +63,12 @@ public class ContraptionHandler {
 			}
 			if (!contraptionEntity.isAlive()) {
 				contraptionEntity.staleTicks--;
+				continue;
+			}
+
+			// 低性能优化：附近无玩家且没有乘客时跳过实体碰撞处理
+			if (lowMemory && contraptionEntity.getPassengers()
+				.isEmpty() && world.getNearestPlayer(contraptionEntity, cullDistance) == null) {
 				continue;
 			}
 

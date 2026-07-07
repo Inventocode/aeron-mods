@@ -63,6 +63,10 @@ public abstract class AbstractCannonProjectile extends Projectile implements IEn
 	protected static final EntityDataAccessor<Byte> ID_FLAGS = SynchedEntityData.defineId(AbstractCannonProjectile.class, EntityDataSerializers.BYTE);
 	private static final EntityDataAccessor<Float> PROJECTILE_MASS = SynchedEntityData.defineId(AbstractCannonProjectile.class, EntityDataSerializers.FLOAT);
     protected static final EntityDataAccessor<Vector3f> ORIENTATION = SynchedEntityData.defineId(AbstractCannonProjectile.class, EntityDataSerializers.VECTOR3);
+
+	private static final long LOW_MEMORY_THRESHOLD = 2L * 1024 * 1024 * 1024;
+	private static final int PROJECTILE_CHUNKLOAD_PLAYER_RANGE = 128;
+
 	protected int inGroundTime = 0;
 	@Nullable protected Vec3 inGroundPos = null;
 	protected float damage;
@@ -177,10 +181,28 @@ public abstract class AbstractCannonProjectile extends Projectile implements IEn
                     if (this.isInGround()) // Flying projectiles should not load ship chunks
                         lpos = CBCCompatTransformers.transformBlockPos(slevel, lpos);
                     ChunkPos cpos1 = new ChunkPos(lpos);
-                    RitchiesProjectileLib.queueForceLoad(slevel, cpos1.x, cpos1.z);
+                    // 低内存/手机端：弹体只在玩家附近强制加载区块，避免远距离炮击导致大量区块加载
+                    if (!isLowMemoryEnvironment() || hasPlayerNearby(slevel, lpos, PROJECTILE_CHUNKLOAD_PLAYER_RANGE)) {
+                        RitchiesProjectileLib.queueForceLoad(slevel, cpos1.x, cpos1.z);
+                    }
                 }
 			}
 		}
+	}
+
+	private static boolean isLowMemoryEnvironment() {
+		long maxMemory = Runtime.getRuntime().maxMemory();
+		return maxMemory > 0 && maxMemory < LOW_MEMORY_THRESHOLD;
+	}
+
+	private static boolean hasPlayerNearby(ServerLevel level, BlockPos pos, int range) {
+		int rangeSqr = range * range;
+		for (var player : level.players()) {
+			if (player.distanceToSqr(pos.getCenter()) <= rangeSqr) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	protected void onTickRotate() {}

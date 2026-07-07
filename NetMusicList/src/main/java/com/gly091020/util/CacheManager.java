@@ -21,13 +21,38 @@ import java.util.concurrent.Executors;
 
 @ApiStatus.Experimental
 public class CacheManager {
-    private static Map<String, String> musicCache = new HashMap<>();
+    // LRU + 过期缓存：使用 LinkedHashMap 按访问顺序排序，并记录写入时间戳
+    private static final Map<String, CacheEntry> musicCache = new LinkedHashMap<>(16, 0.75f, true);
     private static final Gson GSON = new Gson();
-    private static final ExecutorService EXECUTOR_SERVICE = Executors.newFixedThreadPool(5);
+    private static final ExecutorService EXECUTOR_SERVICE = Executors.newFixedThreadPool(
+            Math.max(2, Runtime.getRuntime().availableProcessors()),
+            r -> {
+                Thread t = new Thread(r, "NetMusicList-Cache-Downloader");
+                t.setDaemon(true);
+                t.setPriority(Thread.MIN_PRIORITY);
+                return t;
+            }
+    );
     public static final String DIR_NAME = "netMusicListCache";
     public static final String INDEX_FILE_NAME = "index.json";
     public static Path PATH = FMLPaths.CONFIGDIR.get().resolve(DIR_NAME);
     public static final List<FileDownloadThread> threads = new CopyOnWriteArrayList<>();
+
+    // 默认缓存上限与过期时间；低内存环境自动收紧
+    private static final long LOW_MEMORY_THRESHOLD = 2L * 1024 * 1024 * 1024;
+    private static final long DEFAULT_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000; // 7 天
+    private static final int DEFAULT_MAX_CACHE_ENTRIES = 512;
+    private static final int LOW_MEMORY_MAX_CACHE_ENTRIES = 128;
+
+    private static final class CacheEntry {
+        final String uuid;
+        final long timestamp;
+
+        CacheEntry(String uuid, long timestamp) {
+            this.uuid = uuid;
+            this.timestamp = timestamp;
+        }
+    }
 
     public static void firstTimeInit(){
         // 这TM是第一次启动调用的！
@@ -51,8 +76,26 @@ public class CacheManager {
             PATH = Paths.get(System.getProperty("user.home")).resolve(DIR_NAME);
         }
         try{
-            musicCache = (Map<String, String>)GSON.fromJson(Files.readString(PATH.resolve(INDEX_FILE_NAME)),
-                    TypeToken.get(Object.class));
+            String json = Files.readString(PATH.resolve(INDEX_FILE_NAME));
+            Map<String, Object> raw = GSON.fromJson(json, TypeToken.get(Object.class));
+            musicCache.clear();
+            if (raw != null) {
+                for (Map.Entry<String, Object> entry : raw.entrySet()) {
+                    String key = entry.getKey();
+                    Object value = entry.getValue();
+                    if (value instanceof String uuid) {
+                        // 兼容旧版格式：只有 uuid，没有时间戳
+                        musicCache.put(key, new CacheEntry(uuid, System.currentTimeMillis()));
+                    } else if (value instanceof Map map) {
+                        String uuid = (String) map.get("uuid");
+                        Object ts = map.get("timestamp");
+                        long timestamp = ts instanceof Number ? ((Number) ts).longValue() : System.currentTimeMillis();
+                        if (uuid != null) {
+                            musicCache.put(key, new CacheEntry(uuid, timestamp));
+                        }
+                    }
+                }
+            }
             checkCache();
         }catch (Exception e){
             NetMusicList.LOGGER.error("缓存读取失败：", e);
@@ -63,9 +106,58 @@ public class CacheManager {
     public static void save(){
         if(!NetMusicList.CONFIG.enableCache)return;
         try{
-            Files.writeString(PATH.resolve(INDEX_FILE_NAME), GSON.toJson(musicCache));
+            Map<String, Map<String, Object>> serialized = new LinkedHashMap<>();
+            for (Map.Entry<String, CacheEntry> entry : musicCache.entrySet()) {
+                CacheEntry cacheEntry = entry.getValue();
+                Map<String, Object> map = new LinkedHashMap<>();
+                map.put("uuid", cacheEntry.uuid);
+                map.put("timestamp", cacheEntry.timestamp);
+                serialized.put(entry.getKey(), map);
+            }
+            Files.writeString(PATH.resolve(INDEX_FILE_NAME), GSON.toJson(serialized));
         } catch (Exception e) {
             NetMusicList.LOGGER.error("缓存写入失败：", e);
+        }
+    }
+
+    private static boolean isLowMemory() {
+        long maxMemory = Runtime.getRuntime().maxMemory();
+        return maxMemory > 0 && maxMemory < LOW_MEMORY_THRESHOLD;
+    }
+
+    private static int getMaxCacheEntries() {
+        return isLowMemory() ? LOW_MEMORY_MAX_CACHE_ENTRIES : DEFAULT_MAX_CACHE_ENTRIES;
+    }
+
+    private static long getCacheTtlMs() {
+        return DEFAULT_CACHE_TTL_MS;
+    }
+
+    private static boolean isExpired(CacheEntry entry) {
+        return System.currentTimeMillis() - entry.timestamp > getCacheTtlMs();
+    }
+
+    private static CacheEntry getValidEntry(long resourceId) {
+        String key = String.valueOf(resourceId);
+        CacheEntry entry = musicCache.get(key);
+        if (entry == null) {
+            return null;
+        }
+        if (isExpired(entry)) {
+            deleteCache(resourceId);
+            return null;
+        }
+        return entry;
+    }
+
+    private static void evictOldestIfNeeded() {
+        int max = getMaxCacheEntries();
+        while (musicCache.size() > max) {
+            Iterator<Map.Entry<String, CacheEntry>> it = musicCache.entrySet().iterator();
+            if (it.hasNext()) {
+                Map.Entry<String, CacheEntry> oldest = it.next();
+                deleteCache(Long.parseLong(oldest.getKey()));
+            }
         }
     }
 
@@ -73,7 +165,11 @@ public class CacheManager {
         if(!NetMusicList.CONFIG.enableCache)return 0;
         var keys = new ArrayList<String>();
         musicCache.forEach((k, v) -> {
-            var file = PATH.resolve(v + ".mp3");
+            if (isExpired(v)) {
+                keys.add(k);
+                return;
+            }
+            var file = PATH.resolve(v.uuid + ".mp3");
             try {
                 if(!file.toFile().isFile() || isHtmlOrErrorResponse(Files.readAllBytes(file)))keys.add(k);
             } catch (IOException e) {
@@ -151,19 +247,23 @@ public class CacheManager {
 
     private static void addCache(long resourceId, String uuid){
         if(!NetMusicList.CONFIG.enableCache)return;
-        musicCache.put(String.valueOf(resourceId), uuid);
+        String key = String.valueOf(resourceId);
+        // 写入时刷新时间戳，保持最近使用
+        musicCache.put(key, new CacheEntry(uuid, System.currentTimeMillis()));
+        evictOldestIfNeeded();
         save();
     }
 
     public static boolean hasCache(long resourceId){
         if(!NetMusicList.CONFIG.enableCache)return false;
-        return musicCache.containsKey(String.valueOf(resourceId));
+        return getValidEntry(resourceId) != null;
     }
 
     public static Path getImageCache(long resourceId){
         if(!NetMusicList.CONFIG.enableCache)return null;
-        if(!hasCache(resourceId))return null;
-        var path = PATH.resolve(musicCache.get(String.valueOf(resourceId)) + ".png");
+        CacheEntry entry = getValidEntry(resourceId);
+        if(entry == null)return null;
+        var path = PATH.resolve(entry.uuid + ".png");
         if(path.toFile().isFile()){
             return path;
         }
@@ -172,8 +272,9 @@ public class CacheManager {
 
     public static String getSongCache(long resourceId){
         if(!NetMusicList.CONFIG.enableCache)return null;
-        if(!hasCache(resourceId))return null;
-        var path = PATH.resolve(musicCache.get(String.valueOf(resourceId)) + ".mp3");
+        CacheEntry entry = getValidEntry(resourceId);
+        if(entry == null)return null;
+        var path = PATH.resolve(entry.uuid + ".mp3");
         if(path.toFile().isFile()){
             return path.toFile().toURI().toString();
         }
@@ -182,8 +283,9 @@ public class CacheManager {
 
     public static NetMusicListUtil.Lyric getLycCache(long resourceId){
         if(!NetMusicList.CONFIG.enableCache)return null;
-        if(!hasCache(resourceId))return null;
-        var path = PATH.resolve(musicCache.get(String.valueOf(resourceId)) + ".lyc.json");
+        CacheEntry entry = getValidEntry(resourceId);
+        if(entry == null)return null;
+        var path = PATH.resolve(entry.uuid + ".lyc.json");
         if(path.toFile().isFile()){
             try {
                 return NetMusicListUtil.Lyric.fromJson(Files.readString(path));
@@ -193,6 +295,8 @@ public class CacheManager {
         }
         return null;
     }
+
+    private static int expirationCheckCounter = 0;
 
     public static void tick() {
         if(!NetMusicList.CONFIG.enableCache)return;
@@ -209,6 +313,16 @@ public class CacheManager {
             }
         }
         threads.removeAll(toRemove);
+
+        // 每 600 tick（约 30 秒）执行一次过期检查与 LRU 淘汰
+        if (++expirationCheckCounter >= 600) {
+            expirationCheckCounter = 0;
+            int removed = checkCache(true);
+            evictOldestIfNeeded();
+            if (removed > 0) {
+                NetMusicList.LOGGER.debug("清理 {} 条过期缓存", removed);
+            }
+        }
     }
 
     public static float getDownloadProgress(long resourceId){
@@ -227,11 +341,13 @@ public class CacheManager {
 
     public static void deleteCache(long resourceId){
         if(!NetMusicList.CONFIG.enableCache)return;
-        if(!hasCache(resourceId))return;
+        String key = String.valueOf(resourceId);
+        CacheEntry entry = musicCache.get(key);
+        if(entry == null)return;
         List<Path> paths = new ArrayList<>();
-        paths.add(PATH.resolve(musicCache.get(String.valueOf(resourceId)) + ".lyc.json"));
-        paths.add(getImageCache(resourceId));
-        paths.add(PATH.resolve(musicCache.get(String.valueOf(resourceId)) + ".mp3"));
+        paths.add(PATH.resolve(entry.uuid + ".lyc.json"));
+        paths.add(PATH.resolve(entry.uuid + ".png"));
+        paths.add(PATH.resolve(entry.uuid + ".mp3"));
         paths.forEach(path -> {
             if(path != null) {
                 try {
@@ -239,7 +355,7 @@ public class CacheManager {
                 } catch (IOException ignored) {}
             }
         });
-        musicCache.remove(String.valueOf(resourceId));
+        musicCache.remove(key);
         save();
     }
 

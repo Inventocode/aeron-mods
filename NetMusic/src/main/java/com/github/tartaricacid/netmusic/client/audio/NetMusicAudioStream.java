@@ -23,20 +23,29 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class NetMusicAudioStream implements AudioStream {
     private static final ExecutorService AUDIO_STREAM_EXECUTOR = Executors.newFixedThreadPool(
-            4,
+            2,
             r -> {
                 Thread t = new Thread(r, "NetMusic-AudioStream-Downloader");
                 t.setDaemon(true);
+                t.setPriority(Thread.MIN_PRIORITY);
                 return t;
             }
     );
+
+    // 低内存/手机端：限制缓冲池大小，避免音频播放期间占用过多堆内存
+    private static final int MAX_BUFFER_POOL_SIZE = Math.max(4, Runtime.getRuntime().availableProcessors() * 2);
+    private static final int PRELOAD_BUFFER_COUNT = 3;
+    private static final int ASYNC_LOAD_BUFFER_COUNT = 2;
+    private static final int LOW_MEMORY_THRESHOLD = 2 * 1024 * 1024 * 1024; // 2GB
 
     private final AudioInputStream stream;
     private final int frameSize;
     private final byte[] frame;
     private final int streamingBufferSize;
     private final ConcurrentLinkedQueue<ByteBuffer> audioDataQueue = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<ByteBuffer> freeBufferPool = new ConcurrentLinkedQueue<>();
     private final AtomicBoolean loading = new AtomicBoolean(false);
+    private final boolean lowMemory;
 
     private volatile Throwable failed;
 
@@ -58,7 +67,8 @@ public class NetMusicAudioStream implements AudioStream {
         this.frameSize = stream.getFormat().getFrameSize();
         this.frame = new byte[frameSize];
         this.streamingBufferSize = calculateBufferSize(stream.getFormat(), 1);
-        pumpBuffers(4);
+        this.lowMemory = Runtime.getRuntime().maxMemory() > 0 && Runtime.getRuntime().maxMemory() < LOW_MEMORY_THRESHOLD;
+        pumpBuffers(PRELOAD_BUFFER_COUNT);
     }
 
     private static int calculateBufferSize(AudioFormat format, int seconds) {
@@ -69,21 +79,47 @@ public class NetMusicAudioStream implements AudioStream {
         return (int) (seconds * bytesPerSample * channels * sampleRate);
     }
 
+    private ByteBuffer acquireBuffer() {
+        ByteBuffer buffer = freeBufferPool.poll();
+        if (buffer == null) {
+            return BufferUtils.createByteBuffer(streamingBufferSize);
+        }
+        buffer.clear();
+        return buffer;
+    }
+
+    private void releaseBuffer(ByteBuffer buffer) {
+        if (buffer == null || buffer.capacity() != streamingBufferSize) {
+            return;
+        }
+        if (freeBufferPool.size() < MAX_BUFFER_POOL_SIZE) {
+            buffer.clear();
+            freeBufferPool.offer(buffer);
+        }
+    }
+
     public void pumpBuffers(int readCount) {
         try {
             for (int i = 0; i < readCount; i++) {
-                ByteBuffer byteBuffer = BufferUtils.createByteBuffer(streamingBufferSize);
-                int count = 0, bytesRead = 0;
+                ByteBuffer byteBuffer = acquireBuffer();
+                int count;
+                int bytesRead = 0;
                 do {
                     count = this.stream.read(frame);
                     if (count != -1) {
                         byteBuffer.put(frame, 0, count);
+                        bytesRead += count;
                     }
-                } while (count != -1 && (bytesRead += frameSize) < streamingBufferSize);
+                } while (count != -1 && bytesRead + frameSize <= streamingBufferSize);
+
                 if (byteBuffer.position() > 0) {
                     byteBuffer.flip();
                     audioDataQueue.offer(byteBuffer);
+                } else {
+                    // 空缓冲归还池，避免浪费
+                    releaseBuffer(byteBuffer);
                 }
+
                 if (count == -1) {
                     break;
                 }
@@ -114,10 +150,12 @@ public class NetMusicAudioStream implements AudioStream {
     }
 
     private void loadAudioData() {
-        if (failed == null && audioDataQueue.size() < 4 && loading.compareAndSet(false, true)) {
+        // 低内存环境下减少预加载阈值，降低峰值内存占用
+        int preloadThreshold = lowMemory ? 2 : 4;
+        if (failed == null && audioDataQueue.size() < preloadThreshold && loading.compareAndSet(false, true)) {
             AUDIO_STREAM_EXECUTOR.submit(() -> {
                 try {
-                    pumpBuffers(2);
+                    pumpBuffers(ASYNC_LOAD_BUFFER_COUNT);
                 } finally {
                     loading.set(false);
                 }
@@ -139,7 +177,7 @@ public class NetMusicAudioStream implements AudioStream {
         // 预载音频数据
         loadAudioData();
         // 如果队列中的数据不足以满足请求的大小, 返回 null
-        if ((float) size / streamingBufferSize > audioDataQueue.size() || size <= 0) {
+        if (size <= 0 || (float) size / streamingBufferSize > audioDataQueue.size()) {
             return null;
         }
 
@@ -154,6 +192,8 @@ public class NetMusicAudioStream implements AudioStream {
                 bytesToRead -= buffer.remaining();
                 byteBuffer.put(buffer);
                 audioDataQueue.poll();
+                // 完整消费的缓冲归还池，减少 GC 压力
+                releaseBuffer(buffer);
             } else {
                 int oldLimit = buffer.limit();
                 buffer.limit(buffer.position() + bytesToRead);
@@ -169,6 +209,15 @@ public class NetMusicAudioStream implements AudioStream {
 
     @Override
     public void close() throws IOException {
-        stream.close();
+        try {
+            stream.close();
+        } finally {
+            // 清空队列与缓冲池，避免流关闭后仍占用内存
+            ByteBuffer buffer;
+            while ((buffer = audioDataQueue.poll()) != null) {
+                releaseBuffer(buffer);
+            }
+            freeBufferPool.clear();
+        }
     }
 }
