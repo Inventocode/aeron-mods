@@ -193,6 +193,80 @@ export GRADLE_OPTS="-Xmx6g -XX:MaxMetaspaceSize=1g"
 
 本项目已删除与 Lithium 重复的 `RadiumReforged`、以及 `C2ME`、`rrls`、`AcceleratedRendering` 等不适合服务端或重复的模组。如果在整合其它模组时遇到 mixin 冲突，优先排查是否仍有 Lithium 的 Fork 或重复优化模组。
 
+## 无稳定网络时的编译方案
+
+如果在手机/ARM 设备或内网环境编译，网络不稳定会导致 Gradle 和 Minecraft 依赖反复下载失败。推荐以下方案：
+
+### 方案一：在有稳定网络的机器上预编译（推荐）
+
+找一台能稳定访问外网的电脑：
+
+```bash
+git clone https://gitee.com/YYFDFS/aeron-mod.git
+cd aeron-mod
+# 编译全部子项目
+for dir in Lithium ModernFix LetMeDespawn Create CreateBigCannons CCTweaked WorldEdit ZstdMc NetMusicList; do
+    if [ -f "$dir/gradlew" ]; then
+        "$dir/gradlew" -p "$dir" build
+    else
+        (cd "$dir" && gradle build)
+    fi
+done
+
+# 收集产物
+mkdir server-mods
+find . -path '*/build/libs/*.jar' -not -name '*-sources.jar' -not -name '*-dev.jar' -exec cp {} server-mods/ \;
+```
+
+将 `server-mods/` 整个目录通过 U 盘、FTP、ADB 等方式传到目标设备。
+
+### 方案二：导出 Gradle 缓存
+
+在联网机器上跑过一次完整编译后，Gradle 缓存已经包含所有依赖。打包缓存目录：
+
+```bash
+# Linux/macOS
+tar czf gradle-cache.tar.gz ~/.gradle/caches ~/.gradle/wrapper
+
+# 传到目标设备后解压
+mkdir -p ~/.gradle
+tar xzf gradle-cache.tar.gz -C ~
+```
+
+在目标设备上使用 `--offline` 模式编译：
+
+```bash
+./Create/gradlew -p Create build --offline
+```
+
+### 方案三：安装服务端时预下载 Minecraft 库
+
+NeoForge installer 需要下载 Minecraft 服务端 jar 和运行库。在联网机器上执行：
+
+```bash
+java -jar neoforge-21.1.219-installer.jar --installServer ./aeron-server
+```
+
+然后将整个 `aeron-server/` 目录传到目标设备，再放入模组 jar 即可启动。
+
+### 方案四：搭建本地 Maven/Gradle 代理（团队长期方案）
+
+如果有多个设备需要反复编译，可在内网部署：
+
+- **Nexus Repository Manager** 或 **JFrog Artifactory**
+- 配置 Gradle 使用内网代理仓库
+- 第一次从外网同步依赖，之后全部走内网
+
+在 `~/.gradle/init.gradle` 中配置代理仓库：
+
+```groovy
+allprojects {
+    repositories {
+        maven { url 'http://your-nexus:8081/repository/maven-public/' }
+    }
+}
+```
+
 ## 调试与性能分析
 
 生产环境强烈建议安装 **spark** 进行性能分析：
