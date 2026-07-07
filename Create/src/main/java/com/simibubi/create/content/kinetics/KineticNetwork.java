@@ -19,6 +19,9 @@ public class KineticNetwork {
 	private float unloadedStress;
 	private int unloadedMembers;
 
+	private int stableTicks = 0;
+	private static final int STABLE_SKIP_SYNC = 5;
+
 	public KineticNetwork() {
 		sources = new HashMap<>();
 		members = new HashMap<>();
@@ -126,8 +129,13 @@ public class KineticNetwork {
 		if (currentStress != newStress || currentCapacity != newMaxStress) {
 			currentStress = newStress;
 			currentCapacity = newMaxStress;
+			stableTicks = 0;
+			sync();
+		} else if (stableTicks < STABLE_SKIP_SYNC) {
+			stableTicks++;
 			sync();
 		}
+		// 超过 STABLE_SKIP_SYNC 后不再 sync，减少大量 BlockEntity 更新
 	}
 
 	public float calculateCapacity() {
