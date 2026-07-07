@@ -1,5 +1,6 @@
 package cn.tohsaka.factory.zstdmc;
 
+import cn.tohsaka.factory.zstdmc.codec.ZstdNativeLoader;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -41,8 +42,7 @@ public class Zstdmc {
     public Zstdmc(IEventBus modEventBus, ModContainer modContainer) {
         modEventBus.addListener(this::commonSetup);
         modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
-        System.setProperty("zstd.disable.native", "true");
-        //com.github.luben.zstd.util.Native.load();
+        ZstdNativeLoader.tryLoad();
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
