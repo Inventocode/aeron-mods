@@ -25,6 +25,9 @@ import java.util.*;
  */
 @EventBusSubscriber(modid = Create.ID)
 public class ProductionCellManager {
+    // 产线公式化尚未完成（tickFormula 为空），暂时禁用扫描和公式模式，避免引入额外开销和潜在 bug
+    private static final boolean ENABLED = false;
+
     private static final Map<Level, Map<BlockPos, ProductionCell>> cellsByLevel = new WeakHashMap<>();
     private static final Map<Level, Integer> scanCounters = new WeakHashMap<>();
     private static final int SCAN_INTERVAL = 200; // 每 200 tick 重新扫描一次
@@ -76,6 +79,8 @@ public class ProductionCellManager {
 
     @SubscribeEvent
     public static void onLevelTick(LevelTickEvent.Post event) {
+        if (!ENABLED) return;
+
         Level level = event.getLevel();
         if (level.isClientSide) return;
 
@@ -95,11 +100,13 @@ public class ProductionCellManager {
     }
 
     public static ProductionCell getCell(Level level, BlockPos pos) {
+        if (!ENABLED) return null;
         Map<BlockPos, ProductionCell> cells = cellsByLevel.get(level);
         return cells == null ? null : cells.get(pos);
     }
 
     public static void scanAndBuildCells(Level level) {
+        if (!ENABLED) return;
         Map<BlockPos, ProductionCell> newCells = new HashMap<>();
         Set<BlockPos> visited = new HashSet<>();
 
