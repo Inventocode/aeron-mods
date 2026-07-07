@@ -1,0 +1,10 @@
+{
+  "rrls.configuration.title": "Rimuovi la schermata di ri-caricamento (Remove Reloading Screen)",
+  "rrls.configuration.hideOverlays": "Nascondi la schermata di ri-caricamento",
+  "rrls.configuration.rgbProgress": "Barra di avanzamento colorata",
+  "rrls.configuration.rgbProgress.tooltip": "§cPOTREBBE CAUSARE EPILESSIA",
+  "rrls.configuration.miniRender": "Visualizzazione del processo di ricaricamento dei pacchetti di risorse",
+  "rrls.configuration.resetResources": "Ripristina i pacchetti di risorse se il caricamento fallisce",
+  "rrls.configuration.reInitScreen": "Reinizza la schermata corrente dopo un ricaricamento",
+  "rrls.configuration.reInitScreen.tooltip": "La disattivare questa funzione può eliminare il blocco dopo il completamento del ricaricamento"
+}

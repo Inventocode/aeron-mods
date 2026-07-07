@@ -1,0 +1,10 @@
+{
+  "rrls.configuration.title": "Remove Reloading Screen",
+  "rrls.configuration.hideOverlays": "Схаваць экраны перазагрузкі",
+  "rrls.configuration.rgbProgress": "Каляровы радок прагрэсу",
+  "rrls.configuration.rgbProgress.tooltip": "§cМОЖА ВЫКЛІКАЦЬ ЭПІЛЕПСІЮ",
+  "rrls.configuration.miniRender": "Адлюстраванне прагрэссу перазагрузкі пакетаў рэсурсаў",
+  "rrls.configuration.resetResources": "Скідваць пакеты рэсурсаў, калі не атрымалася загрузіць",
+  "rrls.configuration.reInitScreen": "Рэініцыялізацыя бягучага экрана пасля перазагрузкі",
+  "rrls.configuration.reInitScreen.tooltip": "Адключэнне гэтай функцыі можа выклікаць праблемы пасля сканчэння перазагрузкі"
+}

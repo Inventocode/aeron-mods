@@ -1,0 +1,26 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.iamkaf.amber.mixin",
+  "compatibilityLevel": "${mixin_compat_neoforge}",
+  "mixins": [
+    "BoneMealItemMixin",
+    "CraftedItemMixin",
+    "CraftingPlayerMixin",
+    "CropBlockMixin",
+    "FarmlandBlockMixin",
+    "LivingEntityAfterDamageMixin",
+    //? if <1.21.2
+    "NeoForgeLegacySheepMixin",
+    "NeoForgeShearsDispenseItemBehaviorMixin",
+    "NeoForgeShearsItemMixin"
+  ],
+  "client": [
+    "LevelRendererMixin",
+    "MouseHandlerMixin"
+  ],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
