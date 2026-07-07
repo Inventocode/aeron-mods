@@ -20,8 +20,6 @@ import com.simibubi.create.content.kinetics.belt.behaviour.DirectBeltInputBehavi
 import com.simibubi.create.content.kinetics.mixer.MechanicalMixerBlockEntity;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlock;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlock.HeatLevel;
-import com.simibubi.create.content.production.ProductionCell;
-import com.simibubi.create.content.production.ProductionCellManager;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
@@ -344,13 +342,6 @@ public class BasinBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
 
 	@Override
 	public void tick() {
-		if (level != null && !level.isClientSide) {
-			ProductionCell cell = ProductionCellManager.getCell(level, worldPosition);
-			if (cell != null && cell.isFormulaMode()) {
-				return;
-			}
-		}
-
 		cachedHeatLevel = null;
 
 		super.tick();
