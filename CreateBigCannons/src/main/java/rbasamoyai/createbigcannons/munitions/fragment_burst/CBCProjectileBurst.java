@@ -21,7 +21,16 @@ import rbasamoyai.ritchiesprojectilelib.projectile_burst.ProjectileBurst;
 
 public abstract class CBCProjectileBurst extends ProjectileBurst {
 
+	private static final long LOW_MEMORY_THRESHOLD = 2L * 1024 * 1024 * 1024;
+	private static final int MAX_BURST_COUNT = 32;
+	private static final int LOW_MEMORY_MAX_BURST_COUNT = 12;
+
 	protected CBCProjectileBurst(EntityType<? extends CBCProjectileBurst> entityType, Level level) { super(entityType, level); }
+
+	private static boolean isLowMemory() {
+		long maxMemory = Runtime.getRuntime().maxMemory();
+		return maxMemory > 0 && maxMemory < LOW_MEMORY_THRESHOLD;
+	}
 
     @Override
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
@@ -68,7 +77,10 @@ public abstract class CBCProjectileBurst extends ProjectileBurst {
 	}
 
 	public static <T extends ProjectileBurst> T spawnConeBurst(Level level, EntityType<T> type, Vec3 position,
-															   Vec3 initialVelocity, int count, double spread) {
+														   Vec3 initialVelocity, int count, double spread) {
+		int maxCount = isLowMemory() ? LOW_MEMORY_MAX_BURST_COUNT : MAX_BURST_COUNT;
+		count = Math.min(count, maxCount);
+
 		T burst = type.create(level);
 		burst.setPos(position);
 
