@@ -105,7 +105,7 @@ public class LocalSession {
     private transient boolean superPickaxe = false;
     private transient BlockTool pickaxeMode = new SinglePickaxe();
     private final transient Map<ItemType, Tool> tools = new HashMap<>();
-    private transient int maxBlocksChanged = -1;
+    private transient int maxBlocksChanged = 500_000;
     private transient int maxTimeoutTime;
     private transient boolean useInventory;
     private transient com.sk89q.worldedit.world.snapshot.Snapshot snapshot;
