@@ -1,0 +1,13 @@
+{
+  "package": "com.github.cao.awa.sepals.mixin",
+  "handlers": {
+    "world.poi.SerializingRegionBasedStorageMixin": {
+      "group": "poi",
+      "name": "region_based_storage"
+    },
+    "world.WorldMixin": {
+      "group": "entities",
+      "name": "world_entities_cache"
+    }
+  }
+}

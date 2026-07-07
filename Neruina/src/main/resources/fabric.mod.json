@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "name": "${mod_name}",
+  "version": "${mod_version}",
+  "description": "${mod_description}",
+  "authors": [
+    "Bawnorton"
+  ],
+  "contact": {
+    "homepage": "https://github.com/Bawnorton/${mod_name}",
+    "sources": "https://github.com/Bawnorton/${mod_name}",
+    "issues": "https://github.com/Bawnorton/${mod_name}/issues"
+  },
+  "license": "MIT",
+  "icon": "assets/${mod_id}/icon.png",
+  "environment": "*",
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~${minecraft_dependency}"
+  },
+  "breaks": {
+    "eer": "*"
+  }
+}

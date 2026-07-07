@@ -1,0 +1,42 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.cao.awa.sepals.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.github.cao.awa.sepals.mixin.plugin.SepalsMixinPlugin",
+  "mixins": [
+    "entity.EntityListAccessor",
+    "entity.EntityMixin",
+    "entity.EntityViewMixin",
+    "entity.LivingEntityMixin",
+    "entity.ai.brain.BrainMixin",
+    "entity.ai.brain.frog.FrogBrainMixin",
+    "entity.ai.brain.sensor.frog.FrogAttackablesSensorMixin",
+    "entity.ai.brain.sensor.nearest.NearestLivingEntitiesSensorMixin",
+    "entity.ai.brain.sensor.nearest.NearestPlayersSensorMixin",
+    "entity.ai.brain.sensor.villager.VillagerBabiesSensorMixin",
+    "entity.ai.brain.villager.VillagerTaskListProviderMixin",
+    "entity.item.ItemEntityAccessor",
+    "entity.item.ItemEntityMixin",
+    "registry.entry.RegistryEntryReferenceMixin",
+    "server.MinecraftServerAccessor",
+    "server.MinecraftServerMixin",
+    "world.ServerWorldMixin",
+    "world.WorldAccessor",
+    "world.WorldMixin",
+    "world.poi.PointOfInterestAccessor",
+    "world.poi.PointOfInterestSetAccessor",
+    "world.poi.PointOfInterestStorageAccessor",
+    "world.poi.SerializingRegionBasedStorageMixin",
+    "world.storage.PointOfInterestSetMixin",
+    "world.storage.PointOfInterestStorageMixin",
+    "world.storage.SerializingRegionBasedStorageAccessor"
+  ],
+  "client": [
+  ],
+  "server": [
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,4282 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ishland <ishlandmc@yeah.net>
+Date: Tue, 8 Oct 2024 20:33:12 +0800
+Subject: [PATCH] Port to NeoForge
+
+
+diff --git a/build.gradle b/build.gradle
+index 74ab2006..532fbb6f 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -57,7 +57,7 @@ configure(allprojects) {
+     }
+ 
+     afterEvaluate {
+-        if (it.plugins.hasPlugin("fabric-loom")) {
++        if (it.plugins.hasPlugin("org.relativitymc.neo-loom-remap")) {
+             afterEvaluate {
+                 migrateMappings.configure {
+                     outputDir = project.file("build/remappedSrc")
+@@ -80,7 +80,7 @@ base {
+ clean.dependsOn gradle.includedBuild('FlowSched').task(':clean')
+ 
+ allprojects {
+-    apply plugin: 'net.fabricmc.fabric-loom-repositories'
++    apply plugin: 'org.relativitymc.neo-loom-repositories'
+     repositories {
+         maven {
+             url = "https://repo.codemc.io/repository/relativitymc/"
+@@ -91,6 +91,7 @@ allprojects {
+                 includeGroup "com.github.bawnorton.mixinsquared"
+             }
+         }
++        maven { url = "https://maven.neoforged.net/releases/" }
+         def lwjglCentral = mavenCentral {
+             content {
+                 includeGroup "org.lwjgl"
+@@ -124,23 +125,20 @@ allprojects {
+ configure (allprojects - project(":tests")) {
+     if (project != project(":") && project.parent != project(":")) return
+ 
+-    apply plugin: 'fabric-loom'
++    apply plugin: 'org.relativitymc.neo-loom-remap'
+     apply plugin: 'maven-publish'
+ 
+     dependencies {
+         //to change the versions see the gradle.properties file
+         minecraft "com.mojang:minecraft:${project.minecraft_version}"
+-        mappings "org.relativitymc:modern-yarn:${project.yarn_mappings}:v2"
+-        modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+-
+-        [
+-                "fabric-networking-api-v1",
+-                "fabric-lifecycle-events-v1",
+-        ].forEach {
+-            modCompileOnly(fabricApi.module(it, "${project.fabric_version}"))
++        mappings loom.layered {
++            it.mappings("org.relativitymc:modern-yarn:$project.yarn_mappings:v2")
++            it.mappings("org.relativitymc:modern-yarn-mappings-patch-neoforge:$project.yarn_mappings_patch_neoforge_version")
+         }
++        forgeUserdev "net.neoforged:neoforge:${project.forge_version}:userdev"
+     }
+ 
++
+     remapJar {
+         addNestedDependencies = true
+     }
+@@ -168,7 +166,7 @@ configure (allprojects - project(":tests")) {
+     processResources {
+         inputs.property "version", version + "+" + minecraft_version
+ 
+-        filesMatching("fabric.mod.json") {
++        filesMatching("META-INF/neoforge.mods.toml") {
+             expand "version": version + "+" + minecraft_version
+         }
+     }
+@@ -209,11 +207,11 @@ configure (allprojects - project(":tests")) {
+ configure (allprojects - project(":tests")) {
+     dependencies {
+         implementation "com.ibm.async:asyncutil:${async_util_version}"
+-        implementation "com.electronwill.night-config:toml:${night_config_version}"
+         implementation "net.objecthunter:exp4j:${exp4j_version}"
+         implementation "org.jctools:jctools-core:${jctools_version}"
+         implementation "com.github.ben-manes.caffeine:caffeine:${caffeine_version}"
+-        implementation annotationProcessor("com.github.bawnorton.mixinsquared:mixinsquared-fabric:${mixinsquared_version}")
++        compileOnly annotationProcessor("com.github.bawnorton.mixinsquared:mixinsquared-common:${mixinsquared_version}")
++        implementation annotationProcessor("com.github.bawnorton.mixinsquared:mixinsquared-neoforge:${mixinsquared_version}")
+         api "com.ishland.flowsched:flowsched"
+ 
+         // workaround loom issue for devlaunch
+@@ -228,11 +226,9 @@ configure (allprojects - project(":tests")) {
+ 
+         if (project == rootProject) {
+             include implementation("com.ibm.async:asyncutil:${async_util_version}")
+-            include implementation("com.electronwill.night-config:toml:${night_config_version}")
+-            include implementation("com.electronwill.night-config:core:${night_config_version}")
+             include implementation("net.objecthunter:exp4j:${exp4j_version}")
+             include implementation("org.jctools:jctools-core:${jctools_version}")
+-            include implementation(annotationProcessor("com.github.bawnorton.mixinsquared:mixinsquared-fabric:${mixinsquared_version}"))
++            include implementation(annotationProcessor("com.github.bawnorton.mixinsquared:mixinsquared-neoforge:${mixinsquared_version}"))
+             include "io.reactivex.rxjava3:rxjava:${rxjava_version}"
+             include "org.reactivestreams:reactive-streams:${reactive_streams_version}"
+             include implementation("com.github.ben-manes.caffeine:caffeine:${caffeine_version}")
+@@ -241,7 +237,6 @@ configure (allprojects - project(":tests")) {
+         testImplementation platform("org.junit:junit-bom:${junit_version}")
+         testImplementation 'org.junit.jupiter:junit-jupiter'
+         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+-        testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
+     }
+ 
+     test {
+@@ -361,6 +356,7 @@ dependencies {
+ String getVersionSuffix() {
+     def stdout = providers.exec {
+         commandLine 'git', 'describe', '--tags', '--dirty', '--broken'
++        workingDir = project.file("..")
+     }.standardOutput.asText.get()
+     stdout = stdout.toString().strip()
+     def suffix = ""
+diff --git a/buildSrc/build.gradle b/buildSrc/build.gradle
+index bb1e3ea4..aaa2a1cb 100644
+--- a/buildSrc/build.gradle
++++ b/buildSrc/build.gradle
+@@ -10,6 +10,7 @@ repositories {
+     mavenCentral()
+     maven { url = "https://jitpack.io" }
+     maven { url = "https://maven.fabricmc.net/" }
++    maven { url = "https://repo.codemc.io/repository/relativitymc/" }
+ }
+ 
+ dependencies {
+@@ -19,7 +20,7 @@ dependencies {
+     // https://mvnrepository.com/artifact/com.google.code.gson/gson
+     implementation 'com.google.code.gson:gson:2.13.2'
+ 
+-    implementation 'net.fabricmc.fabric-loom-remap:net.fabricmc.fabric-loom-remap.gradle.plugin:1.17-SNAPSHOT'
++    implementation 'org.relativitymc.neo-loom-remap:org.relativitymc.neo-loom-remap.gradle.plugin:1.17.0-alpha.30'
+ }
+ 
+ gradlePlugin {
+diff --git a/c2me-base/build.gradle b/c2me-base/build.gradle
+index bd953590..d8ba08a9 100644
+--- a/c2me-base/build.gradle
++++ b/c2me-base/build.gradle
+@@ -19,6 +19,14 @@ remapJar {
+     input = shadowJar.archiveFile
+     archiveFileName = shadowJar.archiveFileName.get().replaceAll("-dev\\.jar\$", ".jar")
+     addNestedDependencies = true
++    atAccessWideners.add("c2me-base.accesswidener")
+     dependsOn shadowJar
+ }
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-base.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/C2MEBaseMod.java b/c2me-base/src/main/java/com/ishland/c2me/base/C2MEBaseMod.java
+index cee699a1..15ce18f1 100644
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/C2MEBaseMod.java
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/C2MEBaseMod.java
+@@ -25,11 +25,19 @@
+ package com.ishland.c2me.base;
+ 
+ import com.ishland.c2me.base.common.config.ConfigSystem;
+-import net.fabricmc.loader.api.entrypoint.PreLaunchEntrypoint;
++import net.neoforged.bus.api.IEventBus;
++import net.neoforged.fml.common.Mod;
++import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+ 
+-public class C2MEBaseMod implements PreLaunchEntrypoint {
+-    @Override
+-    public void onPreLaunch() {
++@Mod("c2me_base")
++public class C2MEBaseMod {
++
++    public C2MEBaseMod(IEventBus modEventBus) {
++        modEventBus.addListener(this::commonSetup);
++    }
++
++    private void commonSetup(FMLCommonSetupEvent event) {
+         ConfigSystem.flushConfig();
+     }
++
+ }
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/ModuleEntryPoint.java b/c2me-base/src/main/java/com/ishland/c2me/base/ModuleEntryPoint.java
+index 77248796..35bd8149 100644
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/ModuleEntryPoint.java
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/ModuleEntryPoint.java
+@@ -26,8 +26,8 @@ package com.ishland.c2me.base;
+ 
+ import com.ishland.c2me.base.common.config.ConfigSystem;
+ import io.netty.util.internal.PlatformDependent;
+-import net.fabricmc.api.EnvType;
+-import net.fabricmc.loader.api.FabricLoader;
++import net.neoforged.api.distmarker.Dist;
++import net.neoforged.fml.loading.FMLEnvironment;
+ import net.objecthunter.exp4j.ExpressionBuilder;
+ import net.objecthunter.exp4j.function.Function;
+ 
+@@ -70,18 +70,6 @@ public class ModuleEntryPoint {
+                     """)
+             .getLong(Thread.NORM_PRIORITY - 1, Thread.NORM_PRIORITY - 1, ConfigSystem.LongChecks.POSITIVE_VALUES_ONLY);
+ 
+-    public static final boolean disableLoggingShutdownHook = new ConfigSystem.ConfigAccessor()
+-            .key("fixes.disableLoggingShutdownHook")
+-            .comment("""
+-                    
+-                    Whether to disable the shutdown hook of log4j2 on dedicated servers.
+-                    Enabling this also makes the JVM exit when the dedicated server is considered fully shut down.
+-                    This option have no effect on client-side.
+-                    We has historically been doing this, and this config option allows you to disable this behavior.
+-                    """.indent(1))
+-            .incompatibleMod("textile_backup", "*")
+-            .getBoolean(true, false);
+-
+     public static final int defaultParallelism;
+ 
+     private static int tryEvaluateExpression(String expression) {
+@@ -109,7 +97,7 @@ public class ModuleEntryPoint {
+                         .build()
+                         .setVariable("is_windows", PlatformDependent.isWindows() ? 1 : 0)
+                         .setVariable("is_j9vm", PlatformDependent.isJ9Jvm() ? 1 : 0)
+-                        .setVariable("is_client", FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT ? 1 : 0)
++                        .setVariable("is_client", FMLEnvironment.getDist() == Dist.CLIENT ? 1 : 0)
+                         .setVariable("cpus", Runtime.getRuntime().availableProcessors())
+                         .setVariable("mem_gb", Runtime.getRuntime().maxMemory() / 1024.0 / 1024.0 / 1024.0)
+                         .evaluate()
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/TheMixinPlugin.java b/c2me-base/src/main/java/com/ishland/c2me/base/TheMixinPlugin.java
+index a2783592..b8e36281 100644
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/TheMixinPlugin.java
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/TheMixinPlugin.java
+@@ -38,9 +38,6 @@ public final class TheMixinPlugin extends ModuleMixinPlugin {
+             return false;
+         }
+ 
+-        if (mixinClassName.startsWith("com.ishland.c2me.base.mixin.util.log4j2shutdownhookisnomore."))
+-            return ModuleEntryPoint.disableLoggingShutdownHook;
+-
+         if (mixinClassName.startsWith("com.ishland.c2me.base.mixin.exp_warning."))
+             return C2MEConstants.ENABLE_EXPERIMENTAL_WARNINGS;
+ 
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/common/ModuleMixinPlugin.java b/c2me-base/src/main/java/com/ishland/c2me/base/common/ModuleMixinPlugin.java
+index f21ae712..b09f4042 100644
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/common/ModuleMixinPlugin.java
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/common/ModuleMixinPlugin.java
+@@ -59,6 +59,9 @@ public class ModuleMixinPlugin implements IMixinConfigPlugin {
+             }
+         } catch (Throwable t) {
+             LOGGER.warn("Error loading module entrypoint: {}", targetClass, t);
++            if (t instanceof UnsupportedClassVersionError) {
++                isEnabled = false;
++            }
+         }
+         if (!isEnabled) {
+             LOGGER.info("Disabling {}", mixinPackage);
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/common/config/ConfigSystem.java b/c2me-base/src/main/java/com/ishland/c2me/base/common/config/ConfigSystem.java
+index 620c1556..e2ecddf5 100644
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/common/config/ConfigSystem.java
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/common/config/ConfigSystem.java
+@@ -27,11 +27,16 @@ package com.ishland.c2me.base.common.config;
+ import com.electronwill.nightconfig.core.CommentedConfig;
+ import com.electronwill.nightconfig.core.file.CommentedFileConfig;
+ import com.ishland.c2me.base.common.util.BooleanUtils;
+-import net.fabricmc.loader.api.FabricLoader;
+-import net.fabricmc.loader.api.ModContainer;
+-import net.fabricmc.loader.api.Version;
+-import net.fabricmc.loader.api.metadata.CustomValue;
+-import net.fabricmc.loader.api.metadata.version.VersionPredicate;
++import net.neoforged.fml.ModContainer;
++import net.neoforged.fml.ModList;
++import net.neoforged.fml.loading.FMLConfig;
++import net.neoforged.fml.loading.FMLLoader;
++import net.neoforged.fml.loading.FMLPaths;
++import net.neoforged.fml.loading.LoadingModList;
++import net.neoforged.fml.loading.moddiscovery.ModFileInfo;
++import net.neoforged.fml.loading.moddiscovery.ModInfo;
++import org.apache.maven.artifact.versioning.ArtifactVersion;
++import org.apache.maven.artifact.versioning.VersionRange;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+@@ -47,7 +52,7 @@ public class ConfigSystem {
+     private static final long CURRENT_CONFIG_VERSION = 3;
+ 
+     private static final Supplier<CommentedFileConfig> configSupplier =
+-            () -> CommentedFileConfig.builder(FabricLoader.getInstance().getConfigDir().resolve("c2me.toml"))
++            () -> CommentedFileConfig.builder(FMLPaths.CONFIGDIR.get().resolve("c2me.toml"))
+                     .preserveInsertionOrder()
+                     .sync()
+                     .build();
+@@ -122,14 +127,15 @@ public class ConfigSystem {
+ 
+         public ConfigAccessor incompatibleMod(String modId, String predicate) {
+             try {
+-                final Optional<ModContainer> optional = FabricLoader.getInstance().getModContainer(modId);
++                LoadingModList loadingModList = FMLLoader.getCurrent().getLoadingModList();
++                Optional<ModInfo> optional = loadingModList.getMods().stream().filter(modInfo1 -> modInfo1.getModId().equals(modId)).findFirst();
+                 if (optional.isPresent()) {
+-                    final ModContainer modContainer = optional.get();
+-                    final Version version = modContainer.getMetadata().getVersion();
++                    final ModInfo modInfo = optional.get();
++                    final ArtifactVersion version = modInfo.getVersion();
+ 
+-                    final VersionPredicate versionPredicate = VersionPredicate.parse(predicate);
+-                    if (versionPredicate.test(version)) {
+-                        final String reason = String.format("Incompatible with %s@%s (%s) (defined in c2me)", modId, version.getFriendlyString(), predicate);
++                    VersionRange versionRange = VersionRange.createFromVersionSpec(predicate);
++                    if (versionRange.containsVersion(version)) {
++                        final String reason = String.format("Incompatible with %s@%s (%s) (defined in c2me)", modId, version, predicate);
+                         disableConfigWithReason(reason);
+                     }
+                 }
+@@ -274,19 +280,20 @@ public class ConfigSystem {
+         }
+ 
+         private void findModDefinedIncompatibility() {
+-            for (ModContainer modContainer : FabricLoader.getInstance().getAllMods()) {
+-                final CustomValue incompatibilitiesValue = modContainer.getMetadata().getCustomValue("c2me:incompatibleConfig");
+-                if (incompatibilitiesValue != null && incompatibilitiesValue.getType() == CustomValue.CvType.ARRAY) {
+-                    final CustomValue.CvArray incompatibilities = incompatibilitiesValue.getAsArray();
+-                    for (CustomValue value : incompatibilities) {
+-                        if (value.getType() == CustomValue.CvType.STRING && value.getAsString().equals(this.key)) {
+-                            final String reason = String.format("Incompatible with %s@%s (defined in %s)",
+-                                    modContainer.getMetadata().getId(), modContainer.getMetadata().getVersion().getFriendlyString(), modContainer.getMetadata().getId());
+-                            disableConfigWithReason(reason);
+-                        }
+-                    }
+-                }
+-            }
++            // TODO
++//            for (IModInfo modInfo : ModList.get().getMods()) {
++//                final CustomValue incompatibilitiesValue = modContainer.getMetadata().getCustomValue("c2me:incompatibleConfig");
++//                if (incompatibilitiesValue != null && incompatibilitiesValue.getType() == CustomValue.CvType.ARRAY) {
++//                    final CustomValue.CvArray incompatibilities = incompatibilitiesValue.getAsArray();
++//                    for (CustomValue value : incompatibilities) {
++//                        if (value.getType() == CustomValue.CvType.STRING && value.getAsString().equals(this.key)) {
++//                            final String reason = String.format("Incompatible with %s@%s (defined in %s)",
++//                                    modContainer.getMetadata().getId(), modContainer.getMetadata().getVersion().getFriendlyString(), modContainer.getMetadata().getId());
++//                            disableConfigWithReason(reason);
++//                        }
++//                    }
++//                }
++//            }
+ 
+         }
+ 
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/common/config/LateModStatuses.java b/c2me-base/src/main/java/com/ishland/c2me/base/common/config/LateModStatuses.java
+deleted file mode 100644
+index ae2202d2..00000000
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/common/config/LateModStatuses.java
++++ /dev/null
+@@ -1,28 +0,0 @@
+-/*
+- * The MIT License (MIT)
+- *
+- * Copyright (c) 2021-2026 ishland
+- *
+- * Permission is hereby granted, free of charge, to any person obtaining a copy
+- * of this software and associated documentation files (the "Software"), to deal
+- * in the Software without restriction, including without limitation the rights
+- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+- * copies of the Software, and to permit persons to whom the Software is
+- * furnished to do so, subject to the following conditions:
+- *
+- * The above copyright notice and this permission notice shall be included in
+- * all copies or substantial portions of the Software.
+- *
+- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+- * THE SOFTWARE.
+- */
+-
+-package com.ishland.c2me.base.common.config;
+-
+-public class LateModStatuses {
+-}
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/common/config/ModStatuses.java b/c2me-base/src/main/java/com/ishland/c2me/base/common/config/ModStatuses.java
+deleted file mode 100644
+index f47af856..00000000
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/common/config/ModStatuses.java
++++ /dev/null
+@@ -1,34 +0,0 @@
+-/*
+- * The MIT License (MIT)
+- *
+- * Copyright (c) 2021-2026 ishland
+- *
+- * Permission is hereby granted, free of charge, to any person obtaining a copy
+- * of this software and associated documentation files (the "Software"), to deal
+- * in the Software without restriction, including without limitation the rights
+- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+- * copies of the Software, and to permit persons to whom the Software is
+- * furnished to do so, subject to the following conditions:
+- *
+- * The above copyright notice and this permission notice shall be included in
+- * all copies or substantial portions of the Software.
+- *
+- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+- * THE SOFTWARE.
+- */
+-
+-package com.ishland.c2me.base.common.config;
+-
+-import net.fabricmc.loader.api.FabricLoader;
+-
+-public class ModStatuses {
+-
+-    public static final boolean fabric_networking_api_v1 = FabricLoader.getInstance().isModLoaded("fabric-networking-api-v1");
+-    public static final boolean fabric_lifecycle_events_v1 = FabricLoader.getInstance().isModLoaded("fabric-lifecycle-events-v1");
+-
+-}
+diff --git a/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/C2METestMod.java b/c2me-base/src/main/java/com/ishland/c2me/base/common/network/ClientChannelRegisterPayloadEvent.java
+similarity index 72%
+rename from tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/C2METestMod.java
+rename to c2me-base/src/main/java/com/ishland/c2me/base/common/network/ClientChannelRegisterPayloadEvent.java
+index 742ff149..201cf7b2 100644
+--- a/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/C2METestMod.java
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/common/network/ClientChannelRegisterPayloadEvent.java
+@@ -22,14 +22,22 @@
+  * THE SOFTWARE.
+  */
+ 
+-package com.ishland.c2me.tests.testmod;
++package com.ishland.c2me.base.common.network;
+ 
+-import net.fabricmc.api.ModInitializer;
++import net.minecraft.util.Identifier;
++import net.neoforged.bus.api.Event;
+ 
+-public class C2METestMod implements ModInitializer {
++import java.util.Set;
+ 
+-    @Override
+-    public void onInitialize() {
++public class ClientChannelRegisterPayloadEvent extends Event {
+ 
++    private final Set<Identifier> channels;
++
++    public ClientChannelRegisterPayloadEvent(Set<Identifier> channels) {
++        this.channels = channels;
++    }
++
++    public Set<Identifier> getChannels() {
++        return this.channels;
+     }
+ }
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/common/network/ExtRenderDistance.java b/c2me-base/src/main/java/com/ishland/c2me/base/common/network/ExtRenderDistance.java
+index 98604ae1..1d263057 100644
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/common/network/ExtRenderDistance.java
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/common/network/ExtRenderDistance.java
+@@ -25,23 +25,40 @@
+ package com.ishland.c2me.base.common.network;
+ 
+ import com.ishland.c2me.base.common.C2MEConstants;
+-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+ import net.minecraft.network.PacketByteBuf;
+ import net.minecraft.network.codec.PacketCodec;
+ import net.minecraft.network.packet.CustomPayload;
+ import net.minecraft.util.Identifier;
++import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
++import net.neoforged.neoforge.network.handling.IPayloadHandler;
++
++import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.atomic.AtomicBoolean;
+ 
+ public record ExtRenderDistance(int renderDistance) implements CustomPayload {
+ 
++    private static final AtomicBoolean registered = new AtomicBoolean(false);
++    private static final CopyOnWriteArrayList<IPayloadHandler<ExtRenderDistance>> serverHandlers = new CopyOnWriteArrayList<>();
++
+     public static final PacketCodec<PacketByteBuf, ExtRenderDistance> CODEC = PacketCodec.of(ExtRenderDistance::write, ExtRenderDistance::new);
+     public static final Id<ExtRenderDistance> ID = new Id<>(Identifier.of(C2MEConstants.MODID, C2MEConstants.EXT_RENDER_DISTANCE_ID));
+ 
+-    static {
+-        PayloadTypeRegistry.serverboundConfiguration().register(ExtRenderDistance.ID, ExtRenderDistance.CODEC);
+-        PayloadTypeRegistry.serverboundPlay().register(ExtRenderDistance.ID, ExtRenderDistance.CODEC);
++    public static void register(final RegisterPayloadHandlersEvent event) {
++        if (registered.compareAndSet(false, true)) {
++            event.registrar("1").optional().playToServer(
++                    ID,
++                    CODEC,
++                    (arg, iPayloadContext) -> {
++                        for (IPayloadHandler<ExtRenderDistance> handler : serverHandlers) {
++                            handler.handle(arg, iPayloadContext);
++                        }
++                    }
++            );
++        }
+     }
+ 
+-    public static void init() {
++    public static void registerServerHandler(final IPayloadHandler<ExtRenderDistance> handler) {
++        serverHandlers.add(handler);
+     }
+ 
+     public ExtRenderDistance(PacketByteBuf buf) {
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/common/registry/SerializerAccess.java b/c2me-base/src/main/java/com/ishland/c2me/base/common/registry/SerializerAccess.java
+index d2255881..d3f4b5f6 100644
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/common/registry/SerializerAccess.java
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/common/registry/SerializerAccess.java
+@@ -26,8 +26,6 @@ package com.ishland.c2me.base.common.registry;
+ 
+ import com.ibm.asyncutil.util.Either;
+ import net.minecraft.nbt.NbtCompound;
+-import net.minecraft.server.world.ServerWorld;
+-import net.minecraft.world.chunk.Chunk;
+ import net.minecraft.world.chunk.SerializedChunk;
+ 
+ /**
+@@ -35,7 +33,7 @@ import net.minecraft.world.chunk.SerializedChunk;
+  */
+ public class SerializerAccess {
+ 
+-    private final static Serializer VANILLA = serializable -> Either.left(serializable.serialize());
++    public final static Serializer VANILLA = (serializable, preferNbtCompound) -> Either.left(serializable.serialize());
+ 
+     private static Serializer activeSerializer = null;
+ 
+@@ -55,7 +53,7 @@ public class SerializerAccess {
+ 
+     public interface Serializer {
+ 
+-        com.ibm.asyncutil.util.Either<NbtCompound, byte[]> serialize(SerializedChunk serializable);
++        com.ibm.asyncutil.util.Either<NbtCompound, byte[]> serialize(SerializedChunk serializable, boolean preferNbtCompound);
+ 
+     }
+ 
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/common/util/HookCompatibility.java b/c2me-base/src/main/java/com/ishland/c2me/base/common/util/HookCompatibility.java
+new file mode 100644
+index 00000000..594ca1f3
+--- /dev/null
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/common/util/HookCompatibility.java
+@@ -0,0 +1,123 @@
++/*
++ * The MIT License (MIT)
++ *
++ * Copyright (c) 2021-2026 ishland
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to deal
++ * in the Software without restriction, including without limitation the rights
++ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++ * copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++ * THE SOFTWARE.
++ */
++
++package com.ishland.c2me.base.common.util;
++
++import net.neoforged.bus.EventBus;
++import net.neoforged.bus.ListenerList;
++import net.neoforged.bus.api.EventListener;
++import net.neoforged.bus.api.EventPriority;
++import net.neoforged.bus.api.IEventBus;
++import net.neoforged.neoforge.common.NeoForge;
++import net.neoforged.neoforge.event.level.ChunkDataEvent;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++import java.lang.invoke.MethodHandle;
++import java.lang.invoke.MethodHandles;
++import java.lang.invoke.MethodType;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.concurrent.atomic.AtomicBoolean;
++
++public class HookCompatibility {
++    private static final Logger LOGGER = LoggerFactory.getLogger("C2ME HookCompatibility");
++
++    private static final MethodHandle MH_EventBus$getListenerList;
++    private static final MethodHandle MH_ListenerList$getListenersPriority;
++
++    static {
++        {
++            MethodHandle mh_eventBus$getListenerList = null;
++            try {
++                mh_eventBus$getListenerList = MethodHandles.privateLookupIn(EventBus.class, MethodHandles.lookup()).findVirtual(EventBus.class, "getListenerList", MethodType.methodType(ListenerList.class, Class.class));
++            } catch (NoSuchMethodException | IllegalAccessException e) {
++                LOGGER.warn("Failed to access EventBus#getListenerList", e);
++            }
++            MH_EventBus$getListenerList = mh_eventBus$getListenerList;
++        }
++        {
++            MethodHandle mh_ListenerList$getListeners = null;
++            try {
++                mh_ListenerList$getListeners = MethodHandles.privateLookupIn(ListenerList.class, MethodHandles.lookup()).findVirtual(ListenerList.class, "getListeners", MethodType.methodType(ArrayList.class, EventPriority.class));
++            } catch (NoSuchMethodException | IllegalAccessException e) {
++                LOGGER.warn("Failed to access ListenerList#getListeners", e);
++            }
++            MH_ListenerList$getListenersPriority = mh_ListenerList$getListeners;
++        }
++    }
++
++    private static final AtomicBoolean ISSUED_WARNINGS = new AtomicBoolean(false);
++
++    public static boolean isChunkSaveEventFree() {
++        IEventBus eventBus = NeoForge.EVENT_BUS;
++        if (eventBus instanceof EventBus eventBusImpl) {
++            ListenerList listenerList;
++            EventListener[] listeners = null;
++            try {
++                listenerList = (ListenerList) MH_EventBus$getListenerList.invokeExact(eventBusImpl, ChunkDataEvent.Save.class);
++                listeners = listenerList.getListeners();
++            } catch (Throwable e) {
++                if (ISSUED_WARNINGS.compareAndSet(false, true)) {
++                    LOGGER.warn("Certain optimizations may be disabled due to the inability to determine listeners of ChunkDataEvent.Save", e);
++                }
++                return false;
++            }
++            if (listeners == null) {
++                if (ISSUED_WARNINGS.compareAndSet(false, true)) {
++                    LOGGER.warn("Certain optimizations may be disabled due to the inability to determine listeners of ChunkDataEvent.Save", new NullPointerException("EventBus#getListenerList returned null"));
++                }
++                return false;
++            }
++            if (listeners.length > 0) {
++                if (ISSUED_WARNINGS.compareAndSet(false, true)) {
++                    EventListener[] rawListeners = tryGetRawListeners(listenerList);
++                    LOGGER.warn("Certain optimizations may be disabled because ChunkDataEvent.Save is used by: {}", rawListeners != null ? Arrays.toString(rawListeners) : Arrays.toString(listeners));
++                }
++                return false;
++            } else {
++                return true;
++            }
++        } else {
++            if (ISSUED_WARNINGS.compareAndSet(false, true)) {
++                LOGGER.warn("Certain optimizations may be disabled due to unexpected implementation of NeoForge.EVENT_BUS: {} ({})", eventBus, eventBus.getClass());
++            }
++            return false;
++        }
++    }
++    
++    private static EventListener[] tryGetRawListeners(ListenerList listenerList) {
++        try {
++            ArrayList<EventListener> ret = new ArrayList<>();
++            for (EventPriority priority : EventPriority.values()) {
++                ret.addAll((ArrayList<EventListener>) MH_ListenerList$getListenersPriority.invokeExact(listenerList, priority));
++            }
++            return ret.toArray(EventListener[]::new);
++        } catch (Throwable t) {
++            LOGGER.warn("Failed to fetch raw listener list", t);
++            return null;
++        }
++    }
++
++}
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/mixin/access/fapi/IArrayBackedEvent.java b/c2me-base/src/main/java/com/ishland/c2me/base/mixin/access/fapi/IArrayBackedEvent.java
+deleted file mode 100644
+index b7bb8d1a..00000000
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/mixin/access/fapi/IArrayBackedEvent.java
++++ /dev/null
+@@ -1,36 +0,0 @@
+-/*
+- * The MIT License (MIT)
+- *
+- * Copyright (c) 2021-2026 ishland
+- *
+- * Permission is hereby granted, free of charge, to any person obtaining a copy
+- * of this software and associated documentation files (the "Software"), to deal
+- * in the Software without restriction, including without limitation the rights
+- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+- * copies of the Software, and to permit persons to whom the Software is
+- * furnished to do so, subject to the following conditions:
+- *
+- * The above copyright notice and this permission notice shall be included in
+- * all copies or substantial portions of the Software.
+- *
+- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+- * THE SOFTWARE.
+- */
+-
+-package com.ishland.c2me.base.mixin.access.fapi;
+-
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.gen.Accessor;
+-
+-@Mixin(targets = "net.fabricmc.fabric.impl.base.event.ArrayBackedEvent", remap = false)
+-public interface IArrayBackedEvent<T> {
+-
+-    @Accessor("handlers")
+-    T[] c2me$getHandlers();
+-
+-}
+diff --git a/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/mixin/fix/remapper_being_broken/MixinGeneralUtils.java b/c2me-base/src/main/java/com/ishland/c2me/base/mixin/network/MixinClientCommonNetworkHandler.java
+similarity index 51%
+rename from tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/mixin/fix/remapper_being_broken/MixinGeneralUtils.java
+rename to c2me-base/src/main/java/com/ishland/c2me/base/mixin/network/MixinClientCommonNetworkHandler.java
+index 022081e2..cc3d6d23 100644
+--- a/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/mixin/fix/remapper_being_broken/MixinGeneralUtils.java
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/mixin/network/MixinClientCommonNetworkHandler.java
+@@ -22,28 +22,25 @@
+  * THE SOFTWARE.
+  */
+ 
+-package com.ishland.c2me.tests.testmod.mixin.fix.remapper_being_broken;
++package com.ishland.c2me.base.mixin.network;
+ 
+-import net.minecraft.enchantment.Enchantment;
+-import net.minecraft.item.ItemStack;
+-import org.spongepowered.asm.mixin.Dynamic;
++import com.ishland.c2me.base.common.network.ClientChannelRegisterPayloadEvent;
++import net.minecraft.client.network.ClientCommonNetworkHandler;
++import net.minecraft.network.packet.s2c.common.CustomPayloadS2CPacket;
++import net.neoforged.neoforge.common.NeoForge;
++import net.neoforged.neoforge.network.payload.MinecraftRegisterPayload;
+ import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Pseudo;
+ import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Redirect;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+ 
+-@Pseudo
+-@Mixin(targets = "com.telepathicgrunt.repurposedstructures.utils.GeneralUtils")
+-public class MixinGeneralUtils {
++@Mixin(ClientCommonNetworkHandler.class)
++public class MixinClientCommonNetworkHandler {
+ 
+-    @Dynamic
+-    @Redirect(method = "lambda$enchantRandomly$2", at = @At(value = "INVOKE", target = "Lnet/minecraft/enchantment/Enchantment;isAcceptableItem(Lnet/minecraft/item/ItemStack;)Z"), remap = false)
+-    private static boolean redirectIsAcceptableItem(Enchantment instance, ItemStack stack) {
+-        try {
+-            return instance.isAcceptableItem(stack);
+-        } catch (Throwable t) {
+-            System.err.println(t.getMessage());
+-            return false;
++    @Inject(method = "onCustomPayload(Lnet/minecraft/network/packet/s2c/common/CustomPayloadS2CPacket;)V", at = @At(value = "INVOKE", target = "Lnet/neoforged/neoforge/network/registration/NetworkRegistry;onMinecraftRegister(Lnet/minecraft/network/ClientConnection;Ljava/util/Set;)V", shift = At.Shift.AFTER))
++    private void onCustomPayloadMinecraftRegister(CustomPayloadS2CPacket packet, CallbackInfo ci) {
++        if (packet.payload() instanceof MinecraftRegisterPayload minecraftRegisterPayload) {
++            NeoForge.EVENT_BUS.post(new ClientChannelRegisterPayloadEvent(minecraftRegisterPayload.newChannels()));
+         }
+     }
+ 
+diff --git a/c2me-base/src/main/java/com/ishland/c2me/base/mixin/report/MixinDedicatedServerWatchdog.java b/c2me-base/src/main/java/com/ishland/c2me/base/mixin/report/MixinDedicatedServerWatchdog.java
+index 7616f386..cb0e73f2 100644
+--- a/c2me-base/src/main/java/com/ishland/c2me/base/mixin/report/MixinDedicatedServerWatchdog.java
++++ b/c2me-base/src/main/java/com/ishland/c2me/base/mixin/report/MixinDedicatedServerWatchdog.java
+@@ -48,8 +48,8 @@ public class MixinDedicatedServerWatchdog {
+ 
+     @Shadow @Final private static Logger LOGGER;
+ 
+-    @Inject(method = "createCrashReport", at = @At(value = "INVOKE", target = "Ljava/lang/management/ThreadInfo;getThreadId()J"))
+-    private static void prependThreadInstrumentation(String message, long threadId, CallbackInfoReturnable<CrashReport> cir, @Local StringBuilder stringBuilder, @Local ThreadInfo threadInfo) {
++    @Inject(method = "createWatchdogCrashReport", at = @At(value = "INVOKE", target = "Ljava/lang/management/ThreadInfo;getThreadId()J"))
++    private static void prependThreadInstrumentation(String message, long threadId, String message1, CallbackInfoReturnable<CrashReport> cir, @Local StringBuilder stringBuilder, @Local ThreadInfo threadInfo) {
+         String state = null;
+         try {
+             state = ThreadInstrumentation.printState(threadInfo);
+@@ -61,8 +61,8 @@ public class MixinDedicatedServerWatchdog {
+         }
+     }
+ 
+-    @Inject(method = "createCrashReport", at = @At(value = "INVOKE", target = "Lnet/minecraft/util/crash/CrashReport;addElement(Ljava/lang/String;)Lnet/minecraft/util/crash/CrashReportSection;", ordinal = 0), locals = LocalCapture.CAPTURE_FAILHARD)
+-    private static void addInstrumentationData(String message, long threadId, CallbackInfoReturnable<CrashReport> cir, ThreadMXBean threadMXBean, ThreadInfo[] threadInfos, StringBuilder stringBuilder, Error error, CrashReport crashReport) {
++    @Inject(method = "createWatchdogCrashReport", at = @At(value = "INVOKE", target = "Lnet/minecraft/util/crash/CrashReport;addElement(Ljava/lang/String;)Lnet/minecraft/util/crash/CrashReportSection;", ordinal = 0))
++    private static void addInstrumentationData(String message, long threadId, String message1, CallbackInfoReturnable<CrashReport> cir, @Local CrashReport crashReport) {
+         CrashReportSection section = crashReport.addElement("Thread trace dump (obtained on a best-effort basis)");
+         try {
+             for (Map.Entry<Thread, ThreadState> entry : ThreadInstrumentation.entrySet()) {
+diff --git a/c2me-base/src/main/resources/META-INF/neoforge.mods.toml b/c2me-base/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..76bac433
+--- /dev/null
++++ b/c2me-base/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,26 @@
++modLoader="javafml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_base"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Base)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''A NeoForge mod designed to improve the chunk performance of Minecraft.'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-base.mixins.json"
++
++[[dependencies.c2me_base]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-base/src/main/resources/c2me-base.mixins.json b/c2me-base/src/main/resources/c2me-base.mixins.json
+index 5bca5463..7007890f 100644
+--- a/c2me-base/src/main/resources/c2me-base.mixins.json
++++ b/c2me-base/src/main/resources/c2me-base.mixins.json
+@@ -68,16 +68,16 @@
+     "access.IXoroshiro128PlusPlusRandomDeriver",
+     "access.IXoroshiro128PlusPlusRandomImpl",
+     "access.IXoroshiro128PlusPlusRandomSplitter",
+-    "access.fapi.IArrayBackedEvent",
+     "bugfixes.config_enforce_main.MixinServerConfigurationNetworkHandler",
+     "exp_warning.MixinDedicatedServerMain",
+     "instrumentation.MixinServerChunkManager",
+     "report.MixinDedicatedServerWatchdog",
+     "scheduler.MixinServerChunkManager",
+     "scheduler.MixinThreadedAnvilChunkStorage",
+-    "theinterface.MixinStorageIoWorker",
+-    "util.log4j2shutdownhookisnomore.MixinMain",
+-    "util.log4j2shutdownhookisnomore.MixinMinecraftDedicatedServer"
++    "theinterface.MixinStorageIoWorker"
++  ],
++  "client": [
++    "network.MixinClientCommonNetworkHandler"
+   ],
+   "client": [
+     "exp_warning.MixinMinecraftClient"
+diff --git a/c2me-base/src/main/resources/c2me.mixins.json b/c2me-base/src/main/resources/c2me.mixins.json
+index ba7b34b5..27b2734c 100644
+--- a/c2me-base/src/main/resources/c2me.mixins.json
++++ b/c2me-base/src/main/resources/c2me.mixins.json
+@@ -2,7 +2,7 @@
+   "required": true,
+   "minVersion": "0.8",
+   "package": "com.ishland.c2me.mixin",
+-  "compatibilityLevel": "JAVA_16",
++  "compatibilityLevel": "JAVA_21",
+   "mixinPriority": 1100,
+   "mixins": [
+   ],
+diff --git a/c2me-base/src/main/resources/fabric.mod.json b/c2me-base/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 8feffc9a..00000000
+--- a/c2me-base/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,38 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-base",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Base)",
+-  "description": "Concurrent Chunk Management Engine Base",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-base.mixins.json"
+-  ],
+-  "entrypoints": {
+-    "preLaunch": [
+-      "com.ishland.c2me.base.C2MEBaseMod"
+-    ]
+-  },
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*"
+-  },
+-  "accessWidener": "c2me-base.accesswidener",
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-client-uncapvd/build.gradle b/c2me-client-uncapvd/build.gradle
+index b8d867b3..e1f72a97 100644
+--- a/c2me-client-uncapvd/build.gradle
++++ b/c2me-client-uncapvd/build.gradle
+@@ -2,11 +2,14 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
+-repositories {
+-    maven {
+-        name = "CaffeineMC snapshots"
+-        url = "https://maven.caffeinemc.net/snapshots"
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-client-uncapvd.mixins.json"
++        ])
+     }
++}
++repositories {
+     maven {
+         name = "CaffeineMC releases"
+         url = "https://maven.caffeinemc.net/releases"
+@@ -14,6 +17,6 @@ repositories {
+ }
+ 
+ dependencies {
+-    modImplementation "net.caffeinemc:sodium-fabric-api:0.8.7+mc26.1"
++    modImplementation "net.caffeinemc:sodium-neoforge-api:0.8.7+mc26.1"
+ }
+ 
+diff --git a/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/ClientExtNetworking.java b/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/ClientExtNetworking.java
+index 249ddf4b..35438e76 100644
+--- a/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/ClientExtNetworking.java
++++ b/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/ClientExtNetworking.java
+@@ -24,11 +24,16 @@
+ 
+ package com.ishland.c2me.client.uncapvd.common;
+ 
++import com.ishland.c2me.base.common.network.ClientChannelRegisterPayloadEvent;
+ import com.ishland.c2me.base.common.network.ExtRenderDistance;
+-import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
+-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+-import net.fabricmc.fabric.api.client.networking.v1.ServerboundPlayChannelEvents;
+ import net.minecraft.client.MinecraftClient;
++import net.minecraft.client.network.ClientPlayNetworkHandler;
++import net.minecraft.network.NetworkPhase;
++import net.neoforged.neoforge.client.network.ClientPacketDistributor;
++import net.neoforged.neoforge.common.NeoForge;
++import net.neoforged.neoforge.network.PacketDistributor;
++import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
++import net.neoforged.neoforge.network.registration.NetworkRegistry;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+@@ -38,19 +43,21 @@ public class ClientExtNetworking {
+ 
+     public static final Logger LOGGER = LoggerFactory.getLogger("C2ME ClientExtNetworking");
+ 
+-    public static void sendViewDistance(int viewDistance) {
+-        if (!MinecraftClient.getInstance().isOnThread()) {
++    public static void sendViewDistance(int viewDistance, MinecraftClient client) {
++        if (!client.isOnThread()) {
+             new IllegalStateException("Tried to send packet not on client thread!").printStackTrace();
+             return;
+         }
+-        if (catchExceptions(() -> ClientPlayNetworking.canSend(ExtRenderDistance.ID))) {
++        ClientPlayNetworkHandler handler = client.getNetworkHandler();
++        if (handler == null) return;
++        if (handler.getPhase() == NetworkPhase.PLAY && NetworkRegistry.hasChannel(handler, ExtRenderDistance.ID.id())) {
+             LOGGER.info("Changing view distance to {} (play stage)", viewDistance);
+-            ClientPlayNetworking.send(new ExtRenderDistance(viewDistance));
++            ClientPacketDistributor.sendToServer(new ExtRenderDistance(viewDistance));
+             return;
+         }
+-        if (catchExceptions(() -> ClientConfigurationNetworking.canSend(ExtRenderDistance.ID))) {
++        if (handler.getPhase() == NetworkPhase.CONFIGURATION && NetworkRegistry.hasChannel(handler, ExtRenderDistance.ID.id())) {
+             LOGGER.info("Changing view distance to {} (config stage)", viewDistance);
+-            ClientConfigurationNetworking.send(new ExtRenderDistance(viewDistance));
++            ClientPacketDistributor.sendToServer(new ExtRenderDistance(viewDistance));
+             return;
+         }
+     }
+@@ -63,10 +70,10 @@ public class ClientExtNetworking {
+         }
+     }
+ 
+-    public static void registerListeners() {
+-        ExtRenderDistance.init();
+-        ServerboundPlayChannelEvents.REGISTER.register((handler, sender, client, channels) -> {
+-            if (channels.contains(ExtRenderDistance.ID.id())) {
++    public static void registerListeners(final RegisterPayloadHandlersEvent event) {
++        ExtRenderDistance.register(event);
++        NeoForge.EVENT_BUS.addListener(ClientChannelRegisterPayloadEvent.class, event1 -> {
++            if (event1.getChannels().contains(ExtRenderDistance.ID.id())) {
+                 if (Config.enableExtRenderDistanceProtocol) {
+                     LOGGER.info("Joined server with {} support", ExtRenderDistance.ID.id());
+                     MinecraftClient.getInstance().execute(() -> MinecraftClient.getInstance().options.sendClientSettings());
+diff --git a/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/Config.java b/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/Config.java
+index 8ef59270..95ecbaca 100644
+--- a/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/Config.java
++++ b/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/Config.java
+@@ -26,7 +26,6 @@ package com.ishland.c2me.client.uncapvd.common;
+ 
+ import com.ishland.c2me.base.common.C2MEConstants;
+ import com.ishland.c2me.base.common.config.ConfigSystem;
+-import com.ishland.c2me.base.common.config.ModStatuses;
+ import io.netty.util.internal.PlatformDependent;
+ 
+ public class Config {
+@@ -42,10 +41,8 @@ public class Config {
+                     Enable client-side support for extended render distance protocol (c2me:%s)
+                     This allows requesting render distances higher than 127 chunks from the server
+                     
+-                    Requires Fabric API (currently %s)
+-                    
+                     Note: The server must advertise support this protocol for this to work
+-                    """.formatted(C2MEConstants.EXT_RENDER_DISTANCE_ID, ModStatuses.fabric_networking_api_v1 ? "available" : "unavailable"))
++                    """.formatted(C2MEConstants.EXT_RENDER_DISTANCE_ID))
+             .getBoolean(true, false);
+ 
+     private static int getDefaultMaxVD() {
+diff --git a/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/UncapVDInitializer.java b/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/UncapVDInitializer.java
+index 5758ec4f..41f4fc1a 100644
+--- a/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/UncapVDInitializer.java
++++ b/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/common/UncapVDInitializer.java
+@@ -24,16 +24,17 @@
+ 
+ package com.ishland.c2me.client.uncapvd.common;
+ 
+-import com.ishland.c2me.base.common.config.ModStatuses;
+ import com.ishland.c2me.client.uncapvd.ModuleEntryPoint;
+-import net.fabricmc.api.ClientModInitializer;
++import net.neoforged.bus.api.IEventBus;
++import net.neoforged.fml.common.Mod;
++import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+ 
+-public class UncapVDInitializer implements ClientModInitializer {
++@Mod("c2me_client_uncapvd")
++public class UncapVDInitializer {
+ 
+-    @Override
+-    public void onInitializeClient() {
+-        if (ModuleEntryPoint.enabled && ModStatuses.fabric_networking_api_v1) {
+-            ClientExtNetworking.registerListeners();
++    public UncapVDInitializer(IEventBus modEventBus) {
++        if (ModuleEntryPoint.enabled) {
++            modEventBus.addListener(RegisterPayloadHandlersEvent.class, ClientExtNetworking::registerListeners);
+         }
+     }
+ 
+diff --git a/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/mixin/MixinGameOptions.java b/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/mixin/MixinGameOptions.java
+index 9746c532..18972238 100644
+--- a/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/mixin/MixinGameOptions.java
++++ b/c2me-client-uncapvd/src/main/java/com/ishland/c2me/client/uncapvd/mixin/MixinGameOptions.java
+@@ -24,7 +24,6 @@
+ 
+ package com.ishland.c2me.client.uncapvd.mixin;
+ 
+-import com.ishland.c2me.base.common.config.ModStatuses;
+ import com.ishland.c2me.client.uncapvd.common.ClientExtNetworking;
+ import com.ishland.c2me.client.uncapvd.common.Config;
+ import net.minecraft.client.MinecraftClient;
+@@ -57,9 +56,8 @@ public abstract class MixinGameOptions {
+     @Inject(method = "sendClientSettings", at = @At("HEAD"))
+     private void beforeSendSettings(CallbackInfo ci) {
+         if (!Config.enableExtRenderDistanceProtocol) return;
+-        if (!ModStatuses.fabric_networking_api_v1) return;
+ 
+-        ClientExtNetworking.sendViewDistance(this.getSyncedOptions().viewDistance());
++        ClientExtNetworking.sendViewDistance(this.getSyncedOptions().viewDistance(), this.client);
+ 
+     }
+ 
+diff --git a/c2me-client-uncapvd/src/main/resources/META-INF/neoforge.mods.toml b/c2me-client-uncapvd/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..2289abcf
+--- /dev/null
++++ b/c2me-client-uncapvd/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,37 @@
++modLoader="javafml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = true
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_client_uncapvd"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Client/Uncap View Distance)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Client-side module for modifying maximum view distance'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-client-uncapvd.mixins.json"
++
++[modproperties.c2me_client_uncapvd]
++"sodium:config_api_user" = "com.ishland.c2me.client.uncapvd.common.SodiumConfigBuilder"
++
++[[dependencies.c2me_client_uncapvd]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "CLIENT"
++
++[[dependencies.c2me_client_uncapvd]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "CLIENT"
++
+diff --git a/c2me-client-uncapvd/src/main/resources/fabric.mod.json b/c2me-client-uncapvd/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index c10d8301..00000000
+--- a/c2me-client-uncapvd/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,41 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-client-uncapvd",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Client/Uncap View Distance)",
+-  "description": "Client-side module for modifying maximum view distance",
+-  "environment": "client",
+-  "mixins": [
+-    "c2me-client-uncapvd.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-  "entrypoints": {
+-    "client": [
+-      "com.ishland.c2me.client.uncapvd.common.UncapVDInitializer"
+-    ],
+-    "sodium:config_api_user": [
+-      "com.ishland.c2me.client.uncapvd.common.SodiumConfigBuilder"
+-    ]
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-fixes-chunkio-threading-issues/build.gradle b/c2me-fixes-chunkio-threading-issues/build.gradle
+index 11104c69..d69b8049 100644
+--- a/c2me-fixes-chunkio-threading-issues/build.gradle
++++ b/c2me-fixes-chunkio-threading-issues/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-fixes-chunkio-threading-issues.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-fixes-chunkio-threading-issues/src/main/resources/META-INF/neoforge.mods.toml b/c2me-fixes-chunkio-threading-issues/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..3f3101f2
+--- /dev/null
++++ b/c2me-fixes-chunkio-threading-issues/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_fixes_chunkio_threading_issues"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Fixes/Chunk IO/Threading Issues)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Fixes threading issues related to chunk IO'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-fixes-chunkio-threading-issues.mixins.json"
++
++[[dependencies.c2me_fixes_chunkio_threading_issues]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_fixes_chunkio_threading_issues]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-fixes-chunkio-threading-issues/src/main/resources/fabric.mod.json b/c2me-fixes-chunkio-threading-issues/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 125cafc6..00000000
+--- a/c2me-fixes-chunkio-threading-issues/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-fixes-chunkio-threading-issues",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Fixes/Chunk IO/Threading Issues)",
+-  "description": "Fixes threading issues related to chunk IO",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-fixes-chunkio-threading-issues.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-fixes-general-threading-issues/build.gradle b/c2me-fixes-general-threading-issues/build.gradle
+index 11104c69..9642e33c 100644
+--- a/c2me-fixes-general-threading-issues/build.gradle
++++ b/c2me-fixes-general-threading-issues/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-fixes-general-threading-issues.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-fixes-general-threading-issues/src/main/resources/META-INF/neoforge.mods.toml b/c2me-fixes-general-threading-issues/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..317ba9cd
+--- /dev/null
++++ b/c2me-fixes-general-threading-issues/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_fixes_general_threading_issues"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Fixes/General/Threading Issues)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Fixes threading issues for general chunk storage'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-fixes-general-threading-issues.mixins.json"
++
++[[dependencies.c2me_fixes_general_threading_issues]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_fixes_general_threading_issues]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-fixes-general-threading-issues/src/main/resources/fabric.mod.json b/c2me-fixes-general-threading-issues/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index d9261cbf..00000000
+--- a/c2me-fixes-general-threading-issues/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-fixes-general-threading-issues",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Fixes/General/Threading Issues)",
+-  "description": "Fixes threading issues for general chunk storage",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-fixes-general-threading-issues.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-fixes-worldgen-threading-issues/build.gradle b/c2me-fixes-worldgen-threading-issues/build.gradle
+index 11104c69..4ac10b14 100644
+--- a/c2me-fixes-worldgen-threading-issues/build.gradle
++++ b/c2me-fixes-worldgen-threading-issues/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-fixes-worldgen-threading-issues.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-fixes-worldgen-threading-issues/src/main/java/com/ishland/c2me/fixes/worldgen/threading_issues/common/debug/SMAPSourceDebugExtension.java b/c2me-fixes-worldgen-threading-issues/src/main/java/com/ishland/c2me/fixes/worldgen/threading_issues/common/debug/SMAPSourceDebugExtension.java
+index 8ce6251d..b00b075c 100644
+--- a/c2me-fixes-worldgen-threading-issues/src/main/java/com/ishland/c2me/fixes/worldgen/threading_issues/common/debug/SMAPSourceDebugExtension.java
++++ b/c2me-fixes-worldgen-threading-issues/src/main/java/com/ishland/c2me/fixes/worldgen/threading_issues/common/debug/SMAPSourceDebugExtension.java
+@@ -24,7 +24,8 @@
+ package com.ishland.c2me.fixes.worldgen.threading_issues.common.debug;
+ 
+ import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
+-import net.fabricmc.loader.api.FabricLoader;
++import net.neoforged.fml.loading.FMLEnvironment;
++import net.neoforged.fml.loading.FMLLoader;
+ import org.jetbrains.annotations.Nullable;
+ import org.objectweb.asm.tree.ClassNode;
+ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+@@ -172,7 +173,7 @@ public class SMAPSourceDebugExtension {
+             return null;
+         }
+         if (path == null) return null;
+-        final Path gameDir = FabricLoader.getInstance().getGameDir().toAbsolutePath().normalize();
++        final Path gameDir = FMLLoader.getCurrent().getGameDir().toAbsolutePath().normalize();
+         return gameDir.relativize(path).toString();
+     }
+ 
+diff --git a/c2me-fixes-worldgen-threading-issues/src/main/resources/META-INF/neoforge.mods.toml b/c2me-fixes-worldgen-threading-issues/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..78b78291
+--- /dev/null
++++ b/c2me-fixes-worldgen-threading-issues/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,40 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_fixes_worldgen_threading_issues"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Fixes/WorldGen/Threading Issues)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Fixes threading issues for vanilla world generation code'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-fixes-worldgen-threading-issues.mixins.json"
++
++[[dependencies.c2me_fixes_worldgen_threading_issues]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_fixes_worldgen_threading_issues]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_fixes_worldgen_threading_issues]]
++modId = "c2me_fixes_general_threading_issues"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-fixes-worldgen-threading-issues/src/main/resources/fabric.mod.json b/c2me-fixes-worldgen-threading-issues/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index d2ab63d0..00000000
+--- a/c2me-fixes-worldgen-threading-issues/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,34 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-fixes-worldgen-threading-issues",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Fixes/WorldGen/Threading Issues)",
+-  "description": "Fixes threading issues for vanilla world generation code",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-fixes-worldgen-threading-issues.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*",
+-    "c2me-fixes-general-threading-issues": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-fixes-worldgen-vanilla-bugs/build.gradle b/c2me-fixes-worldgen-vanilla-bugs/build.gradle
+index 11104c69..6710a6d4 100644
+--- a/c2me-fixes-worldgen-vanilla-bugs/build.gradle
++++ b/c2me-fixes-worldgen-vanilla-bugs/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-fixes-worldgen-vanilla-bugs.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-fixes-worldgen-vanilla-bugs/src/main/resources/META-INF/neoforge.mods.toml b/c2me-fixes-worldgen-vanilla-bugs/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..c131913b
+--- /dev/null
++++ b/c2me-fixes-worldgen-vanilla-bugs/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_fixes_worldgen_vanilla_bugs"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Fixes/WorldGen/Vanilla Bugs)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Fixes for some vanilla worldgen crashing bugs'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-fixes-worldgen-vanilla-bugs.mixins.json"
++
++[[dependencies.c2me_fixes_worldgen_vanilla_bugs]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_fixes_worldgen_vanilla_bugs]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-fixes-worldgen-vanilla-bugs/src/main/resources/fabric.mod.json b/c2me-fixes-worldgen-vanilla-bugs/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index f8c7fb82..00000000
+--- a/c2me-fixes-worldgen-vanilla-bugs/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-fixes-worldgen-vanilla-bugs",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Fixes/WorldGen/Vanilla Bugs)",
+-  "description": "Fixes for some vanilla worldgen crashing bugs",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-fixes-worldgen-vanilla-bugs.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-notickvd/build.gradle b/c2me-notickvd/build.gradle
+index 6d46744f..1e4ca266 100644
+--- a/c2me-notickvd/build.gradle
++++ b/c2me-notickvd/build.gradle
+@@ -3,3 +3,12 @@ moduleDependencies(project, [
+         "c2me-rewrites-chunk-system",
+ ])
+ 
++test.enabled = false // TODO unit testing on NF
++
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-notickvd.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/Config.java b/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/Config.java
+index 8e62e322..6dca91fe 100644
+--- a/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/Config.java
++++ b/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/Config.java
+@@ -27,7 +27,6 @@ package com.ishland.c2me.notickvd.common;
+ import com.ishland.c2me.base.common.C2MEConstants;
+ import com.ishland.c2me.base.common.GlobalExecutors;
+ import com.ishland.c2me.base.common.config.ConfigSystem;
+-import com.ishland.c2me.base.common.config.ModStatuses;
+ 
+ public class Config {
+ 
+@@ -42,9 +41,7 @@ public class Config {
+             .comment("""
+                     Enable server-side support for extended render distance protocol (c2me:%s)
+                     This allows requesting render distances higher than 127 chunks from the server
+-                    
+-                    Requires Fabric API (currently %s)
+-                    """.formatted(C2MEConstants.EXT_RENDER_DISTANCE_ID, ModStatuses.fabric_networking_api_v1 ? "available" : "unavailable"))
++                    """.formatted(C2MEConstants.EXT_RENDER_DISTANCE_ID))
+             .getBoolean(true, false);
+ 
+     public static final boolean ensureChunkCorrectness = new ConfigSystem.ConfigAccessor()
+diff --git a/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/NoTickVDInitializer.java b/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/NoTickVDInitializer.java
+index dddb15e1..c03c1b66 100644
+--- a/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/NoTickVDInitializer.java
++++ b/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/NoTickVDInitializer.java
+@@ -24,15 +24,19 @@
+ 
+ package com.ishland.c2me.notickvd.common;
+ 
+-import com.ishland.c2me.base.common.config.ModStatuses;
+ import com.ishland.c2me.notickvd.ModuleEntryPoint;
+-import net.fabricmc.api.ModInitializer;
++import net.neoforged.bus.api.IEventBus;
++import net.neoforged.fml.common.Mod;
++import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
++import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+ 
+-public class NoTickVDInitializer implements ModInitializer {
+-    @Override
+-    public void onInitialize() {
+-        if (ModuleEntryPoint.enabled && Config.enableExtRenderDistanceProtocol && ModStatuses.fabric_networking_api_v1) {
+-            ServerExtNetworking.registerListeners();
++@Mod("c2me_notickvd")
++public class NoTickVDInitializer {
++
++    public NoTickVDInitializer(IEventBus modEventBus) {
++        if (ModuleEntryPoint.enabled && Config.enableExtRenderDistanceProtocol) {
++            modEventBus.addListener(RegisterPayloadHandlersEvent.class, ServerExtNetworking::registerListeners);
+         }
+     }
++
+ }
+diff --git a/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/ServerExtNetworking.java b/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/ServerExtNetworking.java
+index dfe5bb50..107df98e 100644
+--- a/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/ServerExtNetworking.java
++++ b/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/common/ServerExtNetworking.java
+@@ -25,23 +25,17 @@
+ package com.ishland.c2me.notickvd.common;
+ 
+ import com.ishland.c2me.base.common.network.ExtRenderDistance;
+-import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
+-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
++import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+ 
+ public class ServerExtNetworking {
+ 
+-    public static void registerListeners() {
+-        ExtRenderDistance.init();
+-        ServerPlayNetworking.registerGlobalReceiver(
+-                ExtRenderDistance.ID,
+-                (payload, context) ->
+-                        ((IRenderDistanceOverride) context.player().networkHandler).c2me_notickvd$setRenderDistance(payload.renderDistance())
+-        );
+-        ServerConfigurationNetworking.registerGlobalReceiver(
+-                ExtRenderDistance.ID,
+-                (payload, context) ->
+-                        ((IRenderDistanceOverride) context.packetListener()).c2me_notickvd$setRenderDistance(payload.renderDistance())
+-        );
++    public static void registerListeners(RegisterPayloadHandlersEvent event) {
++        ExtRenderDistance.register(event);
++        ExtRenderDistance.registerServerHandler((payload, iPayloadContext) -> {
++            if (iPayloadContext.listener() instanceof IRenderDistanceOverride iRenderDistanceOverride) {
++                iRenderDistanceOverride.c2me_notickvd$setRenderDistance(payload.renderDistance());
++            }
++        });
+     }
+ 
+ }
+diff --git a/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/mixin/MixinWorld.java b/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/mixin/MixinWorld.java
+index 9a2de54f..a99bc705 100644
+--- a/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/mixin/MixinWorld.java
++++ b/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/mixin/MixinWorld.java
+@@ -37,7 +37,7 @@ public class MixinWorld {
+ 
+     @Shadow @Final public boolean isClient;
+ 
+-    @ModifyArg(method = "setBlockState(Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/block/BlockState;II)Z", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/world/ChunkLevelType;isAfter(Lnet/minecraft/server/world/ChunkLevelType;)Z"))
++    @ModifyArg(method = "markAndNotifyBlock", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/world/ChunkLevelType;isAfter(Lnet/minecraft/server/world/ChunkLevelType;)Z"))
+     private ChunkLevelType modifyLeastStatus(ChunkLevelType levelType) {
+         return levelType.ordinal() > ChunkLevelType.FULL.ordinal() ? ChunkLevelType.FULL : levelType;
+     }
+diff --git a/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/mixin/ext_render_distance/MixinServerPlayNetworkHandler.java b/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/mixin/ext_render_distance/MixinServerPlayNetworkHandler.java
+index cf1fc8cb..97e6037f 100644
+--- a/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/mixin/ext_render_distance/MixinServerPlayNetworkHandler.java
++++ b/c2me-notickvd/src/main/java/com/ishland/c2me/notickvd/mixin/ext_render_distance/MixinServerPlayNetworkHandler.java
+@@ -28,10 +28,11 @@ import com.ishland.c2me.base.mixin.access.ISyncedClientOptions;
+ import com.ishland.c2me.notickvd.common.IRenderDistanceOverride;
+ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import net.fabricmc.loader.api.FabricLoader;
+ import net.minecraft.network.packet.c2s.common.SyncedClientOptions;
+ import net.minecraft.server.network.ServerPlayNetworkHandler;
+ import net.minecraft.server.network.ServerPlayerEntity;
++import org.slf4j.Logger;
++import org.spongepowered.asm.mixin.Final;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Shadow;
+ import org.spongepowered.asm.mixin.Unique;
+@@ -41,6 +42,7 @@ import org.spongepowered.asm.mixin.injection.At;
+ public class MixinServerPlayNetworkHandler implements IRenderDistanceOverride {
+ 
+     @Shadow public ServerPlayerEntity player;
++    @Shadow @Final private static Logger LOGGER;
+     @Unique
+     private boolean c2me_notickvd$hasRenderDistanceOverride = false;
+ 
+@@ -52,9 +54,7 @@ public class MixinServerPlayNetworkHandler implements IRenderDistanceOverride {
+             ((ISyncedClientOptions) (Object) clientOptions).setViewDistance(renderDistance);
+             this.player.setClientOptions(clientOptions);
+         }
+-        if (FabricLoader.getInstance().isDevelopmentEnvironment()) {
+-            System.out.println(String.format("%s render distance has changed to %d", this.player.getName().getString(), clientOptions.viewDistance()));
+-        }
++        LOGGER.debug("{} render distance has changed to {}", this.player.getName().getString(), clientOptions.viewDistance());
+     }
+ 
+     @WrapOperation(method = "onClientOptions", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/network/ServerPlayerEntity;setClientOptions(Lnet/minecraft/network/packet/c2s/common/SyncedClientOptions;)V"))
+@@ -62,9 +62,7 @@ public class MixinServerPlayNetworkHandler implements IRenderDistanceOverride {
+         if (c2me_notickvd$hasRenderDistanceOverride) {
+             ((ISyncedClientOptions) (Object) clientOptions).setViewDistance(instance.getClientOptions().viewDistance()); // keep the original view distance
+         }
+-        if (FabricLoader.getInstance().isDevelopmentEnvironment()) {
+-            System.out.println(String.format("%s render distance has changed to %d", instance.getName().getString(), clientOptions.viewDistance()));
+-        }
++        LOGGER.debug("{} render distance has changed to {}", instance.getName().getString(), clientOptions.viewDistance());
+         original.call(instance, clientOptions);
+     }
+ 
+diff --git a/c2me-notickvd/src/main/resources/META-INF/neoforge.mods.toml b/c2me-notickvd/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..3767cb79
+--- /dev/null
++++ b/c2me-notickvd/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="javafml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_notickvd"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (No Tick View Distance)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''An faster alternative implementation of simulation distance supporting view distance up to 248 chunks'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-notickvd.mixins.json"
++
++[[dependencies.c2me_notickvd]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_notickvd]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-notickvd/src/main/resources/fabric.mod.json b/c2me-notickvd/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 08b8e676..00000000
+--- a/c2me-notickvd/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,39 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-notickvd",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (No Tick View Distance)",
+-  "description": "Faster alternative implementation of simulation distance supporting view distance up to 65535 chunks",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-notickvd.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*",
+-    "c2me-rewrites-chunk-system": "*"
+-  },
+-  "entrypoints": {
+-    "main": [
+-      "com.ishland.c2me.notickvd.common.NoTickVDInitializer"
+-    ]
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-opts-accel-opencl/src/main/java/com/ishland/c2me/opts/accel/opencl/common/integration/zfastnoise/ZFastNoiseBindings.java b/c2me-opts-accel-opencl/src/main/java/com/ishland/c2me/opts/accel/opencl/common/integration/zfastnoise/ZFastNoiseBindings.java
+index ef0801f8..c8b80648 100644
+--- a/c2me-opts-accel-opencl/src/main/java/com/ishland/c2me/opts/accel/opencl/common/integration/zfastnoise/ZFastNoiseBindings.java
++++ b/c2me-opts-accel-opencl/src/main/java/com/ishland/c2me/opts/accel/opencl/common/integration/zfastnoise/ZFastNoiseBindings.java
+@@ -16,12 +16,12 @@
+ 
+ package com.ishland.c2me.opts.accel.opencl.common.integration.zfastnoise;
+ 
+-import net.fabricmc.loader.api.FabricLoader;
+ import net.minecraft.block.BlockState;
+ import net.minecraft.util.collection.BoundedRegionArray;
+ import net.minecraft.util.math.ChunkPos;
+ import net.minecraft.world.chunk.ProtoChunk;
+ import net.minecraft.world.gen.chunk.ChunkGeneratorSettings;
++import net.neoforged.fml.loading.FMLLoader;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+@@ -37,7 +37,7 @@ public class ZFastNoiseBindings {
+     public static final MethodHandle MH_FastCopyBufferDataIntoChunks$copyData;
+ 
+     static {
+-        if (FabricLoader.getInstance().isModLoaded("zfastnoise")) {
++        if (FMLLoader.getCurrent().getLoadingModList().getMods().stream().anyMatch(modInfo1 -> modInfo1.getModId().equals("zfastnoise"))) {
+             MethodHandle mh_FastCopyBufferDataIntoChunks$copyData;
+ 
+             try {
+diff --git a/c2me-opts-accel-opencl/src/main/resources/META-INF/neoforge.mods.toml b/c2me-opts-accel-opencl/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..447328bb
+--- /dev/null
++++ b/c2me-opts-accel-opencl/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,47 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="All-Rights-Reserved"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_opts_accel_opencl"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Optimizations/Acceleration/OpenCL)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''OpenCL acceleration for world generation'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-opts-accel-opencl.mixins.json"
++
++[[dependencies.c2me_opts_accel_opencl]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_accel_opencl]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_accel_opencl]]
++modId = "c2me_opts_dfc"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_accel_opencl]]
++modId = "c2me_rewrites_chunk_system"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-opts-accel-opencl/src/main/resources/fabric.mod.json b/c2me-opts-accel-opencl/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 1a14882a..00000000
+--- a/c2me-opts-accel-opencl/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,38 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-opts-accel-opencl",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Optimizations/Acceleration/OpenCL)",
+-  "description": "OpenCL acceleration for world generation",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-opts-accel-opencl.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*",
+-    "c2me-opts-dfc": "*",
+-    "c2me-rewrites-chunk-system": "*"
+-  },
+-  "recommends": {
+-    "scalablelux": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "All-Rights-Reserved",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-opts-allocs/build.gradle b/c2me-opts-allocs/build.gradle
+index 11104c69..cf6491e9 100644
+--- a/c2me-opts-allocs/build.gradle
++++ b/c2me-opts-allocs/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-opts-allocs.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-opts-allocs/src/main/java/com/ishland/c2me/opts/allocs/MixinPlugin.java b/c2me-opts-allocs/src/main/java/com/ishland/c2me/opts/allocs/MixinPlugin.java
+index fcd612d8..441428cb 100644
+--- a/c2me-opts-allocs/src/main/java/com/ishland/c2me/opts/allocs/MixinPlugin.java
++++ b/c2me-opts-allocs/src/main/java/com/ishland/c2me/opts/allocs/MixinPlugin.java
+@@ -25,7 +25,6 @@
+ package com.ishland.c2me.opts.allocs;
+ 
+ import com.ishland.c2me.base.common.ModuleMixinPlugin;
+-import net.fabricmc.loader.api.FabricLoader;
+ import org.objectweb.asm.tree.ClassNode;
+ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+ 
+@@ -35,14 +34,14 @@ public class MixinPlugin extends ModuleMixinPlugin {
+     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+         if (!super.shouldApplyMixin(targetClassName, mixinClassName)) return false;
+ 
+-        if (mixinClassName.equals("com.ishland.c2me.opts.allocs.mixin.MixinNbtCompound") ||
+-                mixinClassName.equals("com.ishland.c2me.opts.allocs.mixin.MixinNbtCompound1"))
+-            return !FabricLoader.getInstance().isModLoaded("lithium");
+-
+-        if (mixinClassName.startsWith("com.ishland.c2me.opts.allocs.mixin.surfacebuilder.")) {
+-            return !FabricLoader.getInstance().isModLoaded("quilted_fabric_api") &&
+-                   !FabricLoader.getInstance().isModLoaded("frozenlib");
+-        }
++//        if (mixinClassName.equals("com.ishland.c2me.opts.allocs.mixin.MixinNbtCompound") ||
++//                mixinClassName.equals("com.ishland.c2me.opts.allocs.mixin.MixinNbtCompound1"))
++//            return !FabricLoader.getInstance().isModLoaded("lithium");
++//
++//        if (mixinClassName.startsWith("com.ishland.c2me.opts.allocs.mixin.surfacebuilder.")) {
++//            return !FabricLoader.getInstance().isModLoaded("quilted_fabric_api") &&
++//                   !FabricLoader.getInstance().isModLoaded("frozenlib");
++//        }
+ 
+         return true;
+     }
+diff --git a/c2me-opts-allocs/src/main/java/com/ishland/c2me/opts/allocs/mixin/MixinNbtCompound1.java b/c2me-opts-allocs/src/main/java/com/ishland/c2me/opts/allocs/mixin/MixinNbtCompound1.java
+index 86d308b0..f816c37e 100644
+--- a/c2me-opts-allocs/src/main/java/com/ishland/c2me/opts/allocs/mixin/MixinNbtCompound1.java
++++ b/c2me-opts-allocs/src/main/java/com/ishland/c2me/opts/allocs/mixin/MixinNbtCompound1.java
+@@ -28,6 +28,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+ import net.minecraft.nbt.NbtCompound;
+ import net.minecraft.nbt.NbtElement;
+ import net.minecraft.nbt.NbtType;
++import org.spongepowered.asm.mixin.Dynamic;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+ import org.spongepowered.asm.mixin.injection.ModifyVariable;
+@@ -36,7 +37,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
+ import java.util.HashMap;
+ import java.util.Map;
+ 
+-@Mixin(targets = "net.minecraft.nbt.NbtCompound$1")
++@Mixin(targets = {"net.minecraft.nbt.NbtCompound$1"})
+ public abstract class MixinNbtCompound1 implements NbtType<NbtCompound> {
+ 
+     @SuppressWarnings("UnnecessaryQualifiedMemberReference")
+diff --git a/c2me-opts-allocs/src/main/resources/META-INF/neoforge.mods.toml b/c2me-opts-allocs/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..e54eab96
+--- /dev/null
++++ b/c2me-opts-allocs/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_opts_allocs"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Optimizations/Memory Allocations)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Optimizations related to chunk access'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-opts-allocs.mixins.json"
++
++[[dependencies.c2me_opts_allocs]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_allocs]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-opts-allocs/src/main/resources/c2me-opts-allocs.mixins.json b/c2me-opts-allocs/src/main/resources/c2me-opts-allocs.mixins.json
+index ec44e205..15824695 100644
+--- a/c2me-opts-allocs/src/main/resources/c2me-opts-allocs.mixins.json
++++ b/c2me-opts-allocs/src/main/resources/c2me-opts-allocs.mixins.json
+@@ -5,8 +5,6 @@
+   "plugin": "com.ishland.c2me.opts.allocs.MixinPlugin",
+   "mixins": [
+     "MixinIdentifier",
+-    "MixinNbtCompound",
+-    "MixinNbtCompound1",
+     "MixinNbtList",
+     "MixinUtil",
+     "object_pooling_caching.MixinOreFeature",
+diff --git a/c2me-opts-allocs/src/main/resources/fabric.mod.json b/c2me-opts-allocs/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index cb2dcf73..00000000
+--- a/c2me-opts-allocs/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-opts-allocs",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Optimizations/Memory Allocations)",
+-  "description": "Optimizations for reducing memory allocations to reduce lag spikes",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-opts-allocs.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-opts-chunk-access/src/main/resources/META-INF/neoforge.mods.toml b/c2me-opts-chunk-access/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..a97e1f0c
+--- /dev/null
++++ b/c2me-opts-chunk-access/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_opts_chunk_access"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Optimizations/Chunk Access)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Optimizations related to chunk access'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-opts-chunk-access.mixins.json"
++
++[[dependencies.c2me_opts_chunk_access]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_chunk_access]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-opts-chunkio/build.gradle b/c2me-opts-chunkio/build.gradle
+index 11104c69..04c94622 100644
+--- a/c2me-opts-chunkio/build.gradle
++++ b/c2me-opts-chunkio/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-opts-chunkio.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-opts-chunkio/src/main/resources/META-INF/neoforge.mods.toml b/c2me-opts-chunkio/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..4bafcc83
+--- /dev/null
++++ b/c2me-opts-chunkio/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_opts_chunkio"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Optimizations/Chunk IO)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Optimizations for chunk IO'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-opts-chunkio.mixins.json"
++
++[[dependencies.c2me_opts_chunkio]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_chunkio]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-opts-chunkio/src/main/resources/fabric.mod.json b/c2me-opts-chunkio/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 9dd0f4b3..00000000
+--- a/c2me-opts-chunkio/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-opts-chunkio",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Optimizations/Chunk IO)",
+-  "description": "Optimizations for chunk IO",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-opts-chunkio.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-opts-dfc/build.gradle b/c2me-opts-dfc/build.gradle
+index 6cbb0314..a967fb59 100644
+--- a/c2me-opts-dfc/build.gradle
++++ b/c2me-opts-dfc/build.gradle
+@@ -2,3 +2,11 @@ moduleDependencies(project, [
+         "c2me-base",
+         "c2me-opts-natives-math",
+ ])
++
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-opts-dfc.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-opts-dfc/src/main/resources/META-INF/neoforge.mods.toml b/c2me-opts-dfc/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..aa7ae047
+--- /dev/null
++++ b/c2me-opts-dfc/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_opts_dfc"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Optimizations/Density Function Compiler)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Optimizations for density functions used in world generation'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-opts-dfc.mixins.json"
++
++[[dependencies.c2me_opts_dfc]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_dfc]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-opts-dfc/src/main/resources/fabric.mod.json b/c2me-opts-dfc/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 072b446d..00000000
+--- a/c2me-opts-dfc/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,34 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-opts-dfc",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Optimizations/Density Function Compiler)",
+-  "description": "Optimizations for density functions used in world generation",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-opts-dfc.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*",
+-    "c2me-opts-natives-math": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-opts-math/build.gradle b/c2me-opts-math/build.gradle
+index 11104c69..03ab653c 100644
+--- a/c2me-opts-math/build.gradle
++++ b/c2me-opts-math/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-opts-math.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-opts-math/src/main/resources/META-INF/neoforge.mods.toml b/c2me-opts-math/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..9361ea12
+--- /dev/null
++++ b/c2me-opts-math/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_opts_math"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Optimizations/Math)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Optimizations for math used in world generation'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-opts-math.mixins.json"
++
++[[dependencies.c2me_opts_math]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_math]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-opts-math/src/main/resources/fabric.mod.json b/c2me-opts-math/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 9889ea15..00000000
+--- a/c2me-opts-math/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-opts-math",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Optimizations/Math)",
+-  "description": "Optimizations for math used in world generation",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-opts-math.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-opts-natives-math/build.gradle b/c2me-opts-natives-math/build.gradle
+index 8581b449..2cf71556 100644
+--- a/c2me-opts-natives-math/build.gradle
++++ b/c2me-opts-natives-math/build.gradle
+@@ -4,6 +4,14 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-opts-natives-math.mixins.json"
++        ])
++    }
++}
++
+ def addTarget(String target, String outputName) {
+     addTarget(target, outputName, outputName)
+ }
+diff --git a/c2me-opts-natives-math/src/main/resources/META-INF/neoforge.mods.toml b/c2me-opts-natives-math/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..bd468fa7
+--- /dev/null
++++ b/c2me-opts-natives-math/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_opts_natives_math"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Optimizations/Natives Math)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Optimizations for math using native libraries'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-opts-natives-math.mixins.json"
++
++[[dependencies.c2me_opts_natives_math]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_natives_math]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-opts-natives-math/src/main/resources/fabric.mod.json b/c2me-opts-natives-math/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 0fa5e026..00000000
+--- a/c2me-opts-natives-math/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-opts-natives-math",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Optimizations/Natives Math)",
+-  "description": "Optimizations for math using native libraries",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-opts-natives-math.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-opts-scheduling/build.gradle b/c2me-opts-scheduling/build.gradle
+index 11104c69..f43d26d6 100644
+--- a/c2me-opts-scheduling/build.gradle
++++ b/c2me-opts-scheduling/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-opts-scheduling.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-opts-scheduling/src/main/resources/META-INF/neoforge.mods.toml b/c2me-opts-scheduling/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..b0a8f1d7
+--- /dev/null
++++ b/c2me-opts-scheduling/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_opts_scheduling"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Optimizations/Scheduling)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Chunk scheduling optimizations'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-opts-scheduling.mixins.json"
++
++[[dependencies.c2me_opts_scheduling]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_scheduling]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-opts-scheduling/src/main/resources/fabric.mod.json b/c2me-opts-scheduling/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 449b2905..00000000
+--- a/c2me-opts-scheduling/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-opts-scheduling",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Optimizations/Scheduling)",
+-  "description": "Chunk scheduling optimizations",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-opts-scheduling.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-opts-worldgen-biome-cache/build.gradle b/c2me-opts-worldgen-biome-cache/build.gradle
+index 11104c69..ec3b882d 100644
+--- a/c2me-opts-worldgen-biome-cache/build.gradle
++++ b/c2me-opts-worldgen-biome-cache/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-opts-chunk-access.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-opts-worldgen-general/build.gradle b/c2me-opts-worldgen-general/build.gradle
+index 11104c69..598b513b 100644
+--- a/c2me-opts-worldgen-general/build.gradle
++++ b/c2me-opts-worldgen-general/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-opts-worldgen-general.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-opts-worldgen-general/src/main/resources/META-INF/neoforge.mods.toml b/c2me-opts-worldgen-general/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..1bef8012
+--- /dev/null
++++ b/c2me-opts-worldgen-general/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_opts_worldgen_general"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Optimizations/General WorldGen)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Optimizations for general world generation performance'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-opts-worldgen-general.mixins.json"
++
++[[dependencies.c2me_opts_worldgen_general]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_worldgen_general]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-opts-worldgen-general/src/main/resources/fabric.mod.json b/c2me-opts-worldgen-general/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 3bda5df6..00000000
+--- a/c2me-opts-worldgen-general/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-opts-worldgen-general",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Optimizations/General WorldGen)",
+-  "description": "Optimizations for general world generation performance",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-opts-worldgen-general.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-opts-worldgen-vanilla/build.gradle b/c2me-opts-worldgen-vanilla/build.gradle
+index 63e5432f..a03ce5fe 100644
+--- a/c2me-opts-worldgen-vanilla/build.gradle
++++ b/c2me-opts-worldgen-vanilla/build.gradle
+@@ -3,3 +3,10 @@ moduleDependencies(project, [
+         "c2me-opts-worldgen-general",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-opts-worldgen-vanilla.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-opts-worldgen-vanilla/src/main/java/com/ishland/c2me/opts/worldgen/vanilla/mixin/structure_weight_sampler/MixinStructureWeightSampler.java b/c2me-opts-worldgen-vanilla/src/main/java/com/ishland/c2me/opts/worldgen/vanilla/mixin/structure_weight_sampler/MixinStructureWeightSampler.java
+index 8e4aea33..472615d1 100644
+--- a/c2me-opts-worldgen-vanilla/src/main/java/com/ishland/c2me/opts/worldgen/vanilla/mixin/structure_weight_sampler/MixinStructureWeightSampler.java
++++ b/c2me-opts-worldgen-vanilla/src/main/java/com/ishland/c2me/opts/worldgen/vanilla/mixin/structure_weight_sampler/MixinStructureWeightSampler.java
+@@ -40,9 +40,9 @@ import java.util.List;
+ @Mixin(StructureWeightSampler.class)
+ public abstract class MixinStructureWeightSampler {
+ 
+-    @Shadow @Final private List<StructureWeightSampler.Piece> field_61465;
++    @Shadow @Final protected List<StructureWeightSampler.Piece> field_61465;
+ 
+-    @Shadow @Final private List<JigsawJunction> field_61466;
++    @Shadow @Final protected List<JigsawJunction> field_61466;
+ 
+     @Shadow
+     private static double getStructureWeight(int x, int y, int z, int yy) {
+diff --git a/c2me-opts-worldgen-vanilla/src/main/resources/META-INF/neoforge.mods.toml b/c2me-opts-worldgen-vanilla/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..83d9bdd1
+--- /dev/null
++++ b/c2me-opts-worldgen-vanilla/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,40 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_opts_worldgen_vanilla"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Optimizations/Vanilla WorldGen)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Optimizations targeting vanilla world generation'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-opts-worldgen-vanilla.mixins.json"
++
++[[dependencies.c2me_opts_worldgen_vanilla]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_worldgen_vanilla]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_opts_worldgen_vanilla]]
++modId = "c2me_opts_worldgen_general"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-opts-worldgen-vanilla/src/main/resources/fabric.mod.json b/c2me-opts-worldgen-vanilla/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 0e1acdf9..00000000
+--- a/c2me-opts-worldgen-vanilla/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,34 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-opts-worldgen-vanilla",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Optimizations/Vanilla WorldGen)",
+-  "description": "Optimizations targeting vanilla world generation",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-opts-worldgen-vanilla.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*",
+-    "c2me-opts-worldgen-general": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-rewrites-chunk-serializer/build.gradle b/c2me-rewrites-chunk-serializer/build.gradle
+index 748a5aca..08ee08a5 100644
+--- a/c2me-rewrites-chunk-serializer/build.gradle
++++ b/c2me-rewrites-chunk-serializer/build.gradle
+@@ -1,3 +1,13 @@
+ moduleDependencies(project, [
+         "c2me-base",
+ ])
++
++test.enabled = false // TODO unit testing on NF
++
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-rewrites-chunk-serializer.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/ModuleEntryPoint.java b/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/ModuleEntryPoint.java
+index 1596033a..0fbda825 100644
+--- a/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/ModuleEntryPoint.java
++++ b/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/ModuleEntryPoint.java
+@@ -40,7 +40,6 @@ public final class ModuleEntryPoint {
+                     Whether to use the fast reduced allocation chunk serializer
+                     (may cause incompatibility with other mods)
+                     """)
+-            .incompatibleMod("architectury", "*")
+             .getBoolean(false, false);
+ 
+ }
+diff --git a/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/TheMod.java b/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/TheMod.java
+index 5c7b2586..5ecef3c3 100644
+--- a/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/TheMod.java
++++ b/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/TheMod.java
+@@ -30,12 +30,16 @@ import com.ishland.c2me.rewrites.chunk_serializer.common.ChunkDataSerializer;
+ import com.ishland.c2me.rewrites.chunk_serializer.common.NbtWriter;
+ import com.ishland.c2me.rewrites.chunk_serializer.common.utils.ValidationUtils;
+ import net.minecraft.nbt.NbtElement;
++import net.neoforged.bus.api.IEventBus;
++import net.neoforged.fml.common.Mod;
+ 
+-public class TheMod implements net.fabricmc.api.ModInitializer {
+-    @Override
+-    public void onInitialize() {
++@Mod("c2me_rewrites_chunk_serializer")
++public class TheMod {
++
++    public TheMod(IEventBus eventBus) {
+         if (ModuleEntryPoint.enabled) {
+-            SerializerAccess.registerSerializer(serializable -> {
++            SerializerAccess.registerSerializer((serializable, preferNbtCompound) -> {
++                if (!preferNbtCompound) {
+                 NbtWriter nbtWriter = new NbtWriter();
+                 nbtWriter.start(NbtElement.COMPOUND_TYPE);
+                 ChunkDataSerializer.write(serializable, nbtWriter);
+@@ -44,7 +48,11 @@ public class TheMod implements net.fabricmc.api.ModInitializer {
+                 nbtWriter.release();
+                 ValidationUtils.validateNbt(data);
+                 return Either.right(data);
++                } else {
++                    return SerializerAccess.VANILLA.serialize(serializable, true);
++                }
+             });
+         }
+     }
++
+ }
+diff --git a/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/common/ChunkDataSerializer.java b/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/common/ChunkDataSerializer.java
+index 8c1a2e29..184a484f 100644
+--- a/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/common/ChunkDataSerializer.java
++++ b/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/common/ChunkDataSerializer.java
+@@ -31,7 +31,6 @@ import com.ishland.c2me.base.mixin.access.IStructureStart;
+ import com.mojang.serialization.Codec;
+ import it.unimi.dsi.fastutil.longs.LongSet;
+ import it.unimi.dsi.fastutil.shorts.ShortList;
+-import net.fabricmc.loader.api.FabricLoader;
+ import net.minecraft.SharedConstants;
+ import net.minecraft.block.Block;
+ import net.minecraft.block.BlockState;
+diff --git a/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/mixin/MixinThreadedAnvilChunkStorage.java b/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/mixin/MixinThreadedAnvilChunkStorage.java
+index ec9a24bb..cbfa0654 100644
+--- a/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/mixin/MixinThreadedAnvilChunkStorage.java
++++ b/c2me-rewrites-chunk-serializer/src/main/java/com/ishland/c2me/rewrites/chunk_serializer/mixin/MixinThreadedAnvilChunkStorage.java
+@@ -47,6 +47,8 @@ import net.minecraft.world.chunk.SerializedChunk;
+ import net.minecraft.world.poi.PointOfInterestStorage;
+ import net.minecraft.world.storage.StorageKey;
+ import net.minecraft.world.storage.VersionedChunkStorage;
++import net.neoforged.neoforge.common.NeoForge;
++import net.neoforged.neoforge.event.level.ChunkDataEvent;
+ import org.jetbrains.annotations.Nullable;
+ import org.slf4j.Logger;
+ import org.spongepowered.asm.mixin.Final;
+@@ -118,6 +120,7 @@ public abstract class MixinThreadedAnvilChunkStorage extends VersionedChunkStora
+ 
+             this.chunksBeingSavedCount.incrementAndGet();
+             SerializedChunk chunkSerializer = SerializedChunk.fromChunk(this.world, chunk);
++            NeoForge.EVENT_BUS.post(new ChunkDataEvent.Save(chunk, chunk.getWorld() != null ? chunk.getWorld() : this.world, chunkSerializer));
+             //region start replaced code
+             // NbtCompound nbtCompound = ChunkSerializer.serialize(this.world, chunk);
+             CompletableFuture<byte[]> serializationFuture = CompletableFuture.supplyAsync(() -> {
+diff --git a/c2me-rewrites-chunk-serializer/src/main/resources/META-INF/neoforge.mods.toml b/c2me-rewrites-chunk-serializer/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..342b93f9
+--- /dev/null
++++ b/c2me-rewrites-chunk-serializer/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="javafml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_rewrites_chunk_serializer"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Rewrites/Chunk Serializer)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, Kroppeb"
++description='''Optimizations related to chunk serialization'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-rewrites-chunk-serializer.mixins.json"
++
++[[dependencies.c2me_rewrites_chunk_serializer]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_rewrites_chunk_serializer]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-rewrites-chunk-serializer/src/main/resources/fabric.mod.json b/c2me-rewrites-chunk-serializer/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 11bb4286..00000000
+--- a/c2me-rewrites-chunk-serializer/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,38 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-rewrites-chunk-serializer",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Rewrites/Chunk Serializer)",
+-  "description": "Optimizations related to chunk serialization",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-rewrites-chunk-serializer.mixins.json"
+-  ],
+-  "entrypoints": {
+-    "main": [
+-      "com.ishland.c2me.rewrites.chunk_serializer.TheMod"
+-    ]
+-  },
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "Kroppeb"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-rewrites-chunk-system/build.gradle b/c2me-rewrites-chunk-system/build.gradle
+index 11104c69..4f5ad227 100644
+--- a/c2me-rewrites-chunk-system/build.gradle
++++ b/c2me-rewrites-chunk-system/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-rewrites-chunk-system.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/compat/lithium/LithiumChunkStatusTrackerInvoker.java b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/compat/lithium/LithiumChunkStatusTrackerInvoker.java
+index 8e2bce5c..8f5aeefd 100644
+--- a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/compat/lithium/LithiumChunkStatusTrackerInvoker.java
++++ b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/compat/lithium/LithiumChunkStatusTrackerInvoker.java
+@@ -24,9 +24,9 @@
+ 
+ package com.ishland.c2me.rewrites.chunksystem.common.compat.lithium;
+ 
+-import net.fabricmc.loader.api.FabricLoader;
+ import net.minecraft.server.world.ServerWorld;
+ import net.minecraft.util.math.ChunkPos;
++import net.neoforged.fml.loading.FMLLoader;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+@@ -46,8 +46,8 @@ public class LithiumChunkStatusTrackerInvoker {
+         try {
+             clazzChunkStatusTracker = Class.forName("net.caffeinemc.mods.lithium.common.world.chunk.ChunkStatusTracker");
+         } catch (ClassNotFoundException e) {
+-            if (FabricLoader.getInstance().isModLoaded("lithium")) {
+-                LOGGER.warn("Couldn't find net.caffeinemc.mods.lithium.common.world.chunk.ChunkStatusTracker, yet fabric claims lithium is there. Curious");
++            if (lithiumExists()) {
++                LOGGER.warn("Couldn't find net.caffeinemc.mods.lithium.common.world.chunk.ChunkStatusTracker, yet FML claims lithium is there. Curious");
+             }
+             clazzChunkStatusTracker = null;
+         }
+@@ -56,20 +56,24 @@ public class LithiumChunkStatusTrackerInvoker {
+             try {
+                 methodOnChunkInaccessible = clazzChunkStatusTracker.getMethod("onChunkInaccessible", ServerWorld.class, ChunkPos.class);
+             } catch (NoSuchMethodException e) {
+-                LOGGER.warn("Couldn't find net.caffeinemc.mods.lithium.common.world.chunk.ChunkStatusTracker#onChunkInaccessible(ServerWorld, ChunkPos), yet fabric claims lithium is there. Curious");
++                LOGGER.warn("Couldn't find net.caffeinemc.mods.lithium.common.world.chunk.ChunkStatusTracker#onChunkInaccessible(ServerWorld, ChunkPos), yet FML claims lithium is there. Curious");
+                 methodOnChunkInaccessible = null;
+             }
+             if (methodOnChunkInaccessible != null) {
+                 try {
+                     mh_onChunkInaccessible = MethodHandles.lookup().unreflect(methodOnChunkInaccessible);
+                 } catch (IllegalAccessException e) {
+-                    LOGGER.warn("Couldn't access net.caffeinemc.mods.lithium.common.world.chunk.ChunkStatusTracker#onChunkInaccessible(ServerWorld, ChunkPos), yet fabric claims lithium is there. Curious", e);
++                    LOGGER.warn("Couldn't access net.caffeinemc.mods.lithium.common.world.chunk.ChunkStatusTracker#onChunkInaccessible(ServerWorld, ChunkPos), yet FML claims lithium is there. Curious", e);
+                 }
+             }
+         }
+         MH_onChunkInaccessible = mh_onChunkInaccessible;
+     }
+ 
++    private static boolean lithiumExists() {
++        return FMLLoader.getCurrent().getLoadingModList().getMods().stream().anyMatch(modInfo1 -> modInfo1.getModId().equals("lithium"));
++    }
++
+     public static void invokeOnChunkInaccessible(ServerWorld world, ChunkPos pos) {
+         if (MH_onChunkInaccessible != null) {
+             try {
+diff --git a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/fapi/LifecycleEventInvoker.java b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/fapi/LifecycleEventInvoker.java
+index 7a79c5c9..d86a30a0 100644
+--- a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/fapi/LifecycleEventInvoker.java
++++ b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/fapi/LifecycleEventInvoker.java
+@@ -24,11 +24,11 @@
+ 
+ package com.ishland.c2me.rewrites.chunksystem.common.fapi;
+ 
+-import com.ishland.c2me.base.mixin.access.fapi.IArrayBackedEvent;
+-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+ import net.minecraft.server.world.ChunkLevelType;
+ import net.minecraft.server.world.ServerWorld;
+ import net.minecraft.world.chunk.WorldChunk;
++import net.neoforged.neoforge.common.NeoForge;
++import net.neoforged.neoforge.event.level.ChunkEvent;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+@@ -38,10 +38,7 @@ public class LifecycleEventInvoker {
+ 
+     public static void invokeChunkLoaded(ServerWorld world, WorldChunk chunk, boolean newChunk) {
+         try {
+-            ServerChunkEvents.CHUNK_LOAD.invoker().onChunkLoad(world, chunk, newChunk);
+-            if (newChunk) {
+-                ServerChunkEvents.CHUNK_GENERATE.invoker().onChunkGenerate(world, chunk);
+-            }
++            NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, newChunk));
+         } catch (Throwable t) {
+             LOGGER.error("Failed to invoke chunk load event (world={}, pos={}, newChunk={})", world, chunk.getPos(), newChunk, t);
+         }
+@@ -49,7 +46,7 @@ public class LifecycleEventInvoker {
+ 
+     public static void invokeChunkUnload(ServerWorld world, WorldChunk chunk) {
+         try {
+-            ServerChunkEvents.CHUNK_UNLOAD.invoker().onChunkUnload(world, chunk);
++            NeoForge.EVENT_BUS.post(new ChunkEvent.Unload(chunk));
+         } catch (Throwable t) {
+             LOGGER.error("Failed to invoke chunk unload event (world={}, pos={})", world, chunk.getPos(), t);
+         }
+@@ -58,33 +55,11 @@ public class LifecycleEventInvoker {
+     private static boolean cachedNeedsInvokeChunkLevelTypeChange = false;
+ 
+     public static boolean needsInvokeChunkLevelTypeChange() {
+-        if (cachedNeedsInvokeChunkLevelTypeChange) return true;
+-        try {
+-            if (ServerChunkEvents.FULL_CHUNK_STATUS_CHANGE instanceof IArrayBackedEvent<?> accessor0) {
+-                IArrayBackedEvent<ServerChunkEvents.FullChunkStatusChange> accessor = (IArrayBackedEvent<ServerChunkEvents.FullChunkStatusChange>) accessor0;
+-                if (accessor.c2me$getHandlers().length > 0) {
+-                    cachedNeedsInvokeChunkLevelTypeChange = true;
+-                    return true;
+-                }
+-            } else {
+-                LOGGER.warn("Unexpected Event implementation of ServerChunkEvents.CHUNK_LEVEL_TYPE_CHANGE: {}", ServerChunkEvents.FULL_CHUNK_STATUS_CHANGE.getClass().getName());
+-                cachedNeedsInvokeChunkLevelTypeChange = true;
+-                return true;
+-            }
+-            return false;
+-        } catch (Throwable t) {
+-            LOGGER.error("Failed to check if chunk level type change event is needed", t);
+-            cachedNeedsInvokeChunkLevelTypeChange = true;
+-            return true;
+-        }
++        return false; // noop
+     }
+ 
+     public static void invokeChunkLevelTypeChange(ServerWorld world, WorldChunk chunk, ChunkLevelType oldLevelType, ChunkLevelType newLevelType) {
+-        try {
+-            ServerChunkEvents.FULL_CHUNK_STATUS_CHANGE.invoker().onFullChunkStatusChange(world, chunk, oldLevelType, newLevelType);
+-        } catch (Throwable t) {
+-            LOGGER.error("Failed to invoke chunk level type change event (world={}, pos={}, oldLevelType={}, newLevelType={})", world, chunk.getPos(), oldLevelType, newLevelType, t);
+-        }
++        // noop
+     }
+ 
+ }
+diff --git a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ReadFromDisk.java b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ReadFromDisk.java
+index 0e87d65b..47d52c7d 100644
+--- a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ReadFromDisk.java
++++ b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ReadFromDisk.java
+@@ -26,7 +26,6 @@ package com.ishland.c2me.rewrites.chunksystem.common.statuses;
+ 
+ import com.ibm.asyncutil.util.Either;
+ import com.ishland.c2me.base.common.GlobalExecutors;
+-import com.ishland.c2me.base.common.config.ModStatuses;
+ import com.ishland.c2me.base.common.registry.SerializerAccess;
+ import com.ishland.c2me.base.common.theinterface.IDirectStorage;
+ import com.ishland.c2me.base.common.threadstate.ThreadInstrumentation;
+@@ -66,6 +65,8 @@ import net.minecraft.world.chunk.SerializedChunk;
+ import net.minecraft.world.chunk.UpgradeData;
+ import net.minecraft.world.chunk.WorldChunk;
+ import net.minecraft.world.chunk.WrapperProtoChunk;
++import net.neoforged.neoforge.common.NeoForge;
++import net.neoforged.neoforge.event.level.ChunkDataEvent;
+ import org.jetbrains.annotations.NotNull;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+@@ -121,12 +122,14 @@ public class ReadFromDisk extends NewChunkStatus {
+ 
+                     try (var ignored = ThreadInstrumentation.getCurrent().begin(new ChunkTaskWork(context, this, true))) {
+                         if (chunkSerializer.isPresent()) {
+-                            return chunkSerializer.get().convert(
++                            ProtoChunk chunk = chunkSerializer.get().convert(
+                                     ((IThreadedAnvilChunkStorage) context.tacs()).getWorld(),
+                                     ((IThreadedAnvilChunkStorage) context.tacs()).getPointOfInterestStorage(),
+                                     ((IVersionedChunkStorage) context.tacs()).invokeGetStorageKey(),
+                                     context.holder().getKey()
+                             );
++                            NeoForge.EVENT_BUS.post(new ChunkDataEvent.Load(chunk, chunkSerializer.get()));
++                            return chunk;
+                         } else {
+                             return createEmptyProtoChunk(context);
+                         }
+@@ -213,7 +216,7 @@ public class ReadFromDisk extends NewChunkStatus {
+                             worldChunk.setLoadedToWorld(false);
+                         }
+ 
+-                        if (loadedToWorld.get() && ModStatuses.fabric_lifecycle_events_v1 && chunk instanceof WorldChunk worldChunk) {
++                        if (loadedToWorld.get() && chunk instanceof WorldChunk worldChunk) {
+                             LifecycleEventInvoker.invokeChunkUnload(((IThreadedAnvilChunkStorage) context.tacs()).getWorld(), worldChunk);
+                         }
+ 
+@@ -264,7 +267,7 @@ public class ReadFromDisk extends NewChunkStatus {
+             return Single
+                     .<Either<NbtCompound, byte[]>>fromCallable(() -> {
+                         try (var ignored = ThreadInstrumentation.getCurrent().begin(new ChunkTaskWork(context, this, false))) {
+-                            return SerializerAccess.getSerializer().serialize(serializer);
++                            return SerializerAccess.getSerializer().serialize(serializer, false);
+                         }
+                     })
+                     .subscribeOn(Schedulers.from(GlobalExecutors.prioritizedScheduler.executor(16) /* boost priority as we are serializing an unloaded chunk */))
+diff --git a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ReadFromDiskAsync.java b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ReadFromDiskAsync.java
+index 8bc3c6f8..43052261 100644
+--- a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ReadFromDiskAsync.java
++++ b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ReadFromDiskAsync.java
+@@ -24,6 +24,11 @@
+ 
+ package com.ishland.c2me.rewrites.chunksystem.common.statuses;
+ 
++import com.ishland.c2me.base.common.GlobalExecutors;
++import com.ishland.c2me.base.common.registry.SerializerAccess;
++import com.ishland.c2me.base.common.scheduler.IVanillaChunkManager;
++import com.ishland.c2me.base.common.theinterface.IDirectStorage;
++import com.ishland.c2me.base.common.util.HookCompatibility;
+ import com.ishland.c2me.base.common.threadstate.ThreadInstrumentation;
+ import com.ishland.c2me.base.common.util.RxJavaUtils;
+ import com.ishland.c2me.base.mixin.access.IThreadedAnvilChunkStorage;
+@@ -41,8 +46,19 @@ import io.reactivex.rxjava3.core.Single;
+ import io.reactivex.rxjava3.schedulers.Schedulers;
+ import it.unimi.dsi.fastutil.Pair;
+ import it.unimi.dsi.fastutil.objects.ReferenceArrayList;
++import net.minecraft.nbt.NbtCompound;
++import net.minecraft.nbt.NbtElement;
++import net.minecraft.registry.RegistryKeys;
++import net.minecraft.server.world.ServerChunkLoadingManager;
++import net.minecraft.server.world.ServerWorld;
+ import net.minecraft.util.math.ChunkPos;
+ import net.minecraft.world.chunk.ProtoChunk;
++import net.minecraft.world.chunk.SerializedChunk;
++import net.minecraft.world.chunk.UpgradeData;
++import net.minecraft.world.chunk.WorldChunk;
++import net.minecraft.world.chunk.WrapperProtoChunk;
++import net.neoforged.neoforge.common.NeoForge;
++import net.neoforged.neoforge.event.level.ChunkDataEvent;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+@@ -74,13 +90,15 @@ public class ReadFromDiskAsync extends ReadFromDisk {
+                         if (chunkSerializer.isPresent()) {
+                             ChunkIoMainThreadTaskUtils.push(mainThreadQueue);
+                             try {
++                                ProtoChunk chunk = chunkSerializer.get().convert(
++                                        ((IThreadedAnvilChunkStorage) context.tacs()).getWorld(),
++                                        ((IThreadedAnvilChunkStorage) context.tacs()).getPointOfInterestStorage(),
++                                        ((IVersionedChunkStorage) context.tacs()).invokeGetStorageKey(),
++                                        context.holder().getKey()
++                                );
++                                mainThreadQueue.add(() -> NeoForge.EVENT_BUS.post(new ChunkDataEvent.Load(chunk, chunkSerializer.get())));
+                                 return Pair.of(
+-                                        chunkSerializer.get().convert(
+-                                                ((IThreadedAnvilChunkStorage) context.tacs()).getWorld(),
+-                                                ((IThreadedAnvilChunkStorage) context.tacs()).getPointOfInterestStorage(),
+-                                                ((IVersionedChunkStorage) context.tacs()).invokeGetStorageKey(),
+-                                                context.holder().getKey()
+-                                        ),
++                                        chunk,
+                                         mainThreadQueue
+                                 );
+                             } finally {
+diff --git a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerAccessible.java b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerAccessible.java
+index 9e7224f4..e9c657d1 100644
+--- a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerAccessible.java
++++ b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerAccessible.java
+@@ -25,7 +25,6 @@
+ package com.ishland.c2me.rewrites.chunksystem.common.statuses;
+ 
+ import com.google.common.base.Preconditions;
+-import com.ishland.c2me.base.common.config.ModStatuses;
+ import com.ishland.c2me.base.common.threadstate.ThreadInstrumentation;
+ import com.ishland.c2me.base.mixin.access.IThreadedAnvilChunkStorage;
+ import com.ishland.c2me.base.mixin.access.IWorldChunk;
+@@ -119,19 +118,15 @@ public class ServerAccessible extends NewChunkStatus {
+ 
+     private static void invokeFullChunkEvents(ChunkLoadingContext context, WorldChunk worldChunk, boolean wasFullChunk) {
+         ServerWorld serverWorld = ((IThreadedAnvilChunkStorage) context.tacs()).getWorld();
+-        if (!((IWorldChunk) worldChunk).isLoadedToWorld()) {
+-            worldChunk.loadEntities();
+-            worldChunk.setLoadedToWorld(true);
+-            worldChunk.updateAllBlockEntities();
+-            worldChunk.addChunkTickSchedulers(serverWorld);
+-            if (ModStatuses.fabric_lifecycle_events_v1) {
++            if (!((IWorldChunk) worldChunk).isLoadedToWorld()) {
++                worldChunk.loadEntities();
++                worldChunk.setLoadedToWorld(true);
++                worldChunk.updateAllBlockEntities();
++                worldChunk.addChunkTickSchedulers(serverWorld);
+                 LifecycleEventInvoker.invokeChunkLoaded(serverWorld, worldChunk, !wasFullChunk);
+             }
+-        }
+ 
+-        if (ModStatuses.fabric_lifecycle_events_v1) {
+             LifecycleEventInvoker.invokeChunkLevelTypeChange(serverWorld, worldChunk, ChunkLevelType.INACCESSIBLE, ChunkLevelType.FULL);
+-        }
+ 
+         ((IThreadedAnvilChunkStorage) context.tacs()).getCurrentChunkHolders().put(context.holder().getKey().toLong(), context.holder().getUserData().get());
+         ((IThreadedAnvilChunkStorage) context.tacs()).setChunkHolderListDirty(true);
+@@ -174,9 +169,7 @@ public class ServerAccessible extends NewChunkStatus {
+                         final WorldChunk worldChunk = (WorldChunk) chunk;
+                         ServerWorld serverWorld = ((IThreadedAnvilChunkStorage) context.tacs()).getWorld();
+ 
+-                        if (ModStatuses.fabric_lifecycle_events_v1) {
+-                            LifecycleEventInvoker.invokeChunkLevelTypeChange(serverWorld, worldChunk, ChunkLevelType.FULL, ChunkLevelType.INACCESSIBLE);
+-                        }
++                        LifecycleEventInvoker.invokeChunkLevelTypeChange(serverWorld, worldChunk, ChunkLevelType.FULL, ChunkLevelType.INACCESSIBLE);
+                         LithiumChunkStatusTrackerInvoker.invokeOnChunkInaccessible(((IThreadedAnvilChunkStorage) context.tacs()).getWorld(), context.holder().getKey());
+ 
+                         worldChunk.setLevelTypeProvider(null);
+diff --git a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerBlockTicking.java b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerBlockTicking.java
+index eeb781a0..b2df495b 100644
+--- a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerBlockTicking.java
++++ b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerBlockTicking.java
+@@ -25,7 +25,6 @@
+ package com.ishland.c2me.rewrites.chunksystem.common.statuses;
+ 
+ import com.google.common.base.Suppliers;
+-import com.ishland.c2me.base.common.config.ModStatuses;
+ import com.ishland.c2me.base.common.threadstate.ThreadInstrumentation;
+ import com.ishland.c2me.base.mixin.access.IThreadedAnvilChunkStorage;
+ import com.ishland.c2me.rewrites.chunksystem.common.ChunkLoadingContext;
+@@ -104,9 +103,7 @@ public class ServerBlockTicking extends NewChunkStatus {
+                         serverWorld.disableTickSchedulers(chunk);
+                         sendChunkToPlayer(context);
+                         ((WorldChunkExtension) chunk).c2me$setBlockTicking(true);
+-                        if (ModStatuses.fabric_lifecycle_events_v1) {
+-                            LifecycleEventInvoker.invokeChunkLevelTypeChange(serverWorld, chunk, ChunkLevelType.FULL, ChunkLevelType.BLOCK_TICKING);
+-                        }
++                        LifecycleEventInvoker.invokeChunkLevelTypeChange(serverWorld, chunk, ChunkLevelType.FULL, ChunkLevelType.BLOCK_TICKING);
+                     }
+                 })
+                 .subscribeOn(Schedulers.from(((IThreadedAnvilChunkStorage) context.tacs()).getMainThreadExecutor()));
+@@ -171,7 +168,7 @@ public class ServerBlockTicking extends NewChunkStatus {
+         ServerWorld serverWorld = ((IThreadedAnvilChunkStorage) context.tacs()).getWorld();
+         final WorldChunk chunk = (WorldChunk) context.holder().getItem().get().chunk();
+         ((WorldChunkExtension) chunk).c2me$setBlockTicking(false);
+-        if (ModStatuses.fabric_lifecycle_events_v1 && LifecycleEventInvoker.needsInvokeChunkLevelTypeChange()) {
++        if (false) {
+             return Completable
+                     .fromRunnable(() -> {
+                         Assertions.assertTrue(((IThreadedAnvilChunkStorage) context.tacs()).getMainThreadExecutor().isOnThread());
+diff --git a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerEntityTicking.java b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerEntityTicking.java
+index 27b09bcb..b93bb0b7 100644
+--- a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerEntityTicking.java
++++ b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/common/statuses/ServerEntityTicking.java
+@@ -24,7 +24,6 @@
+ 
+ package com.ishland.c2me.rewrites.chunksystem.common.statuses;
+ 
+-import com.ishland.c2me.base.common.config.ModStatuses;
+ import com.ishland.c2me.base.common.threadstate.ThreadInstrumentation;
+ import com.ishland.c2me.base.mixin.access.IThreadedAnvilChunkStorage;
+ import com.ishland.c2me.rewrites.chunksystem.common.ChunkLoadingContext;
+@@ -67,7 +66,7 @@ public class ServerEntityTicking extends NewChunkStatus {
+ 
+     @Override
+     public Completable upgradeToThis(ChunkLoadingContext context, Cancellable cancellable) {
+-        if (ModStatuses.fabric_lifecycle_events_v1 && LifecycleEventInvoker.needsInvokeChunkLevelTypeChange()) {
++        if (false) {
+             return Completable.fromRunnable(() -> {
+                         Assertions.assertTrue(((IThreadedAnvilChunkStorage) context.tacs()).getMainThreadExecutor().isOnThread());
+ 
+@@ -94,7 +93,7 @@ public class ServerEntityTicking extends NewChunkStatus {
+ 
+     @Override
+     public Completable downgradeFromThis(ChunkLoadingContext context, Cancellable cancellable) {
+-        if (ModStatuses.fabric_lifecycle_events_v1 && LifecycleEventInvoker.needsInvokeChunkLevelTypeChange()) {
++        if (false) {
+             return Completable
+                     .fromRunnable(() -> {
+                         Assertions.assertTrue(((IThreadedAnvilChunkStorage) context.tacs()).getMainThreadExecutor().isOnThread());
+diff --git a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/mixin/async_serialization/MixinChunkSerializer.java b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/mixin/async_serialization/MixinChunkSerializer.java
+index 45efd191..e5d37b02 100644
+--- a/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/mixin/async_serialization/MixinChunkSerializer.java
++++ b/c2me-rewrites-chunk-system/src/main/java/com/ishland/c2me/rewrites/chunksystem/mixin/async_serialization/MixinChunkSerializer.java
+@@ -32,6 +32,8 @@ import net.minecraft.util.math.ChunkSectionPos;
+ import net.minecraft.world.chunk.ChunkSection;
+ import net.minecraft.world.chunk.SerializedChunk;
+ import net.minecraft.world.poi.PointOfInterestStorage;
++import net.neoforged.bus.api.Event;
++import net.neoforged.bus.api.IEventBus;
+ import org.slf4j.Logger;
+ import org.spongepowered.asm.mixin.Final;
+ import org.spongepowered.asm.mixin.Mixin;
+diff --git a/c2me-rewrites-chunk-system/src/main/resources/META-INF/neoforge.mods.toml b/c2me-rewrites-chunk-system/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..23b41ac3
+--- /dev/null
++++ b/c2me-rewrites-chunk-system/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_rewrites_chunk_system"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Rewrites/Chunk System)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''An alternative chunk system'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-rewrites-chunk-system.mixins.json"
++
++[[dependencies.c2me_rewrites_chunk_system]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_rewrites_chunk_system]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-rewrites-chunk-system/src/main/resources/fabric.mod.json b/c2me-rewrites-chunk-system/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index ba80e3de..00000000
+--- a/c2me-rewrites-chunk-system/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-rewrites-chunk-system",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Rewrites/Chunk System)",
+-  "description": "An alternative chunk system",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-rewrites-chunk-system.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-rewrites-chunkio/build.gradle b/c2me-rewrites-chunkio/build.gradle
+index f6df05e6..c98bfd37 100644
+--- a/c2me-rewrites-chunkio/build.gradle
++++ b/c2me-rewrites-chunkio/build.gradle
+@@ -3,3 +3,10 @@ moduleDependencies(project, [
+         "c2me-opts-chunkio",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-rewrites-chunkio.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-rewrites-chunkio/src/main/resources/META-INF/neoforge.mods.toml b/c2me-rewrites-chunkio/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..b2df9173
+--- /dev/null
++++ b/c2me-rewrites-chunkio/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_rewrites_chunkio"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Rewrites/Chunk IO)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''An alternative chunk IO system focused on overall throughput'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-rewrites-chunkio.mixins.json"
++
++[[dependencies.c2me_rewrites_chunkio]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_rewrites_chunkio]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-rewrites-chunkio/src/main/resources/fabric.mod.json b/c2me-rewrites-chunkio/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 2392cab3..00000000
+--- a/c2me-rewrites-chunkio/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-rewrites-chunkio",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Rewrites/Chunk IO)",
+-  "description": "An alternative chunk IO system focused on overall throughput",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-rewrites-chunkio.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-server-utils/build.gradle b/c2me-server-utils/build.gradle
+index 2f384468..c718e14b 100644
+--- a/c2me-server-utils/build.gradle
++++ b/c2me-server-utils/build.gradle
+@@ -3,3 +3,10 @@ moduleDependencies(project, [
+         "c2me-notickvd",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-server-utils.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-server-utils/src/main/java/com/ishland/c2me/server/utils/common/C2MECommands.java b/c2me-server-utils/src/main/java/com/ishland/c2me/server/utils/common/C2MECommands.java
+index 13a71260..e36260c1 100644
+--- a/c2me-server-utils/src/main/java/com/ishland/c2me/server/utils/common/C2MECommands.java
++++ b/c2me-server-utils/src/main/java/com/ishland/c2me/server/utils/common/C2MECommands.java
+@@ -28,7 +28,6 @@ import com.ishland.c2me.base.mixin.access.IThreadedAnvilChunkStorage;
+ import com.ishland.c2me.notickvd.common.ChunkLevelManagerExtension;
+ import com.mojang.brigadier.CommandDispatcher;
+ import com.mojang.brigadier.context.CommandContext;
+-import net.fabricmc.loader.api.FabricLoader;
+ import net.minecraft.server.command.CommandManager;
+ import net.minecraft.server.command.ServerCommandSource;
+ import net.minecraft.server.world.ChunkLevelManager;
+@@ -46,15 +45,15 @@ public class C2MECommands {
+                                         .requires(unused -> com.ishland.c2me.notickvd.ModuleEntryPoint.enabled)
+                                         .executes(C2MECommands::noTickCommand)
+                         )
+-                        .then(
+-                                CommandManager.literal("debug")
+-                                        .requires(unused -> FabricLoader.getInstance().isDevelopmentEnvironment())
+-//                                        .then(
+-//                                                CommandManager.literal("mobcaps")
+-//                                                        .requires(unused -> com.ishland.c2me.notickvd.ModuleEntryPoint.enabled)
+-//                                                        .executes(C2MECommands::mobcapsCommand)
+-//                                        )
+-                        )
++//                        .then(
++//                                CommandManager.literal("debug")
++//                                        .requires(unused -> FabricLoader.getInstance().isDevelopmentEnvironment())
++////                                        .then(
++////                                                CommandManager.literal("mobcaps")
++////                                                        .requires(unused -> com.ishland.c2me.notickvd.ModuleEntryPoint.enabled)
++////                                                        .executes(C2MECommands::mobcapsCommand)
++////                                        )
++//                        )
+         );
+     }
+ 
+diff --git a/c2me-server-utils/src/main/resources/META-INF/neoforge.mods.toml b/c2me-server-utils/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..911f619f
+--- /dev/null
++++ b/c2me-server-utils/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_server_utils"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Server Utils)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Some server-side utilities'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-server-utils.mixins.json"
++
++[[dependencies.c2me_server_utils]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_server_utils]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-server-utils/src/main/resources/fabric.mod.json b/c2me-server-utils/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 4af8b36b..00000000
+--- a/c2me-server-utils/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,33 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-server-utils",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Server Utils)",
+-  "description": "Some server-side utilities",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-server-utils.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/c2me-threading-lighting/build.gradle b/c2me-threading-lighting/build.gradle
+index 11104c69..a1e679d2 100644
+--- a/c2me-threading-lighting/build.gradle
++++ b/c2me-threading-lighting/build.gradle
+@@ -2,3 +2,10 @@ moduleDependencies(project, [
+         "c2me-base",
+ ])
+ 
++jar {
++    manifest {
++        attributes([
++                "MixinConfigs": "c2me-threading-lighting.mixins.json"
++        ])
++    }
++}
+diff --git a/c2me-threading-lighting/src/main/java/com/ishland/c2me/threading/lighting/ModuleEntryPoint.java b/c2me-threading-lighting/src/main/java/com/ishland/c2me/threading/lighting/ModuleEntryPoint.java
+index be44315d..9dccb35b 100644
+--- a/c2me-threading-lighting/src/main/java/com/ishland/c2me/threading/lighting/ModuleEntryPoint.java
++++ b/c2me-threading-lighting/src/main/java/com/ishland/c2me/threading/lighting/ModuleEntryPoint.java
+@@ -24,10 +24,8 @@
+ 
+ package com.ishland.c2me.threading.lighting;
+ 
+-import net.fabricmc.loader.api.FabricLoader;
+-
+ public class ModuleEntryPoint {
+ 
+-    private static final boolean enabled = !FabricLoader.getInstance().isModLoaded("lightbench");
++    private static final boolean enabled = true;
+ 
+ }
+diff --git a/c2me-threading-lighting/src/main/resources/META-INF/neoforge.mods.toml b/c2me-threading-lighting/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..7f2b7d2b
+--- /dev/null
++++ b/c2me-threading-lighting/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,33 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_threading_lighting"
++version="${version}"
++displayName="Concurrent Chunk Management Engine (Threading/Lighting)"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''Makes lighting onto its dedicated thread'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config="c2me-threading-lighting.mixins.json"
++
++[[dependencies.c2me_threading_lighting]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me_threading_lighting]]
++modId = "c2me_base"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/c2me-threading-lighting/src/main/resources/fabric.mod.json b/c2me-threading-lighting/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index 5a092ec9..00000000
+--- a/c2me-threading-lighting/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,34 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me-threading-lighting",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine (Threading/Lighting)",
+-  "description": "Makes lighting onto its dedicated thread",
+-  "environment": "*",
+-  "mixins": [
+-    "c2me-threading-lighting.mixins.json"
+-  ],
+-  "depends": {
+-    "minecraft": "*",
+-    "fabricloader": "*",
+-    "c2me-base": "*",
+-    "c2me-fixes-general-threading-issues": "*"
+-  },
+-
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "custom": {
+-    "modmenu": {
+-      "parent": "c2me"
+-    }
+-  }
+-}
+diff --git a/gradle.properties b/gradle.properties
+index 8095b0b2..fd037e70 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -8,22 +8,24 @@ gradle-curseforge-publish.interop.forge-gradle=false
+ gradle-curseforge-publish.interop.neoforged=false
+ gradle-curseforge-publish.interop.neogradle=false
+ 
+-#org.gradle.configuration-cache=true
++#fabric.loom.multiProjectOptimisation=true
++
+ # Fabric Properties
+ # check these on https://fabricmc.net/versions.html
+ minecraft_version=26.1.2
+-yarn_mappings=26.1.2+build.1
+-loader_version=0.19.3
+-fabric_version=0.145.4+26.1.2
++yarn_mappings=26.1.2+build.2
++# neoforge version, latest version can be found on https://projects.neoforged.net/neoforged/neoforge
++forge_version=26.1.2.59-beta
++yarn_mappings_patch_neoforge_version=26.1+build.1
+ # Mod Properties
+ mod_version=0.4.0-alpha.0
+ maven_group=com.ishland.c2me
+-archives_base_name=c2me-fabric
++archives_base_name=c2me-neoforge
+ # Publishing metadtaa
+ curseforge_minecraft_versions=26.1.2
+ # Java Dependencies
+ async_util_version=0.1.0
+-night_config_version=3.6.5
++#night_config_version=3.6.5
+ exp4j_version=0.4.8
+ rxjava_version=3.1.12
+ reactive_streams_version=1.0.4
+diff --git a/settings.gradle b/settings.gradle
+index 12ca3b14..5132dcd6 100644
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -4,13 +4,18 @@ pluginManagement {
+             name = 'Fabric'
+             url = 'https://maven.fabricmc.net/'
+         }
++        maven {
++            name = 'RelativityMC'
++            url = 'https://repo.codemc.io/repository/relativitymc/'
++        }
++        mavenCentral()
+         gradlePluginPortal()
+     }
+ }
+ 
+ rootProject.name = "c2me" // avoid weirdness when building the project using another directory name
+ 
+-includeBuild('FlowSched') {
++includeBuild('../FlowSched') {
+     dependencySubstitution {
+         substitute module('com.ishland.flowsched:flowsched') using project(':')
+     }
+diff --git a/src/main/java/com/ishland/c2me/C2MEMod.java b/src/main/java/com/ishland/c2me/C2MEMod.java
+index 3a97ee95..96632691 100644
+--- a/src/main/java/com/ishland/c2me/C2MEMod.java
++++ b/src/main/java/com/ishland/c2me/C2MEMod.java
+@@ -25,10 +25,11 @@
+ package com.ishland.c2me;
+ 
+ import com.ibm.asyncutil.util.Combinators;
+-import net.fabricmc.api.ModInitializer;
+ import net.minecraft.util.math.random.ChunkRandom;
+ import net.minecraft.util.math.random.LocalRandom;
+ import net.minecraft.world.storage.ChunkCompressionFormat;
++import net.neoforged.bus.api.IEventBus;
++import net.neoforged.fml.common.Mod;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+@@ -44,11 +45,12 @@ import java.util.concurrent.atomic.AtomicIntegerArray;
+ import java.util.stream.Collectors;
+ import java.util.stream.IntStream;
+ 
+-public class C2MEMod implements ModInitializer {
++@Mod("c2me")
++public class C2MEMod {
+     public static final Logger LOGGER = LoggerFactory.getLogger("C2ME");
+ 
+-    @Override
+-    public void onInitialize() {
++    public C2MEMod(IEventBus eventBus) {
++        PreLaunchHandler.onPreLaunch();
+         if (Boolean.getBoolean("com.ishland.c2me.runCompressionBenchmark")) {
+             LOGGER.info("Benchmarking chunk stream speed");
+             LOGGER.info("Warming up");
+diff --git a/src/main/java/com/ishland/c2me/PreLaunchHandler.java b/src/main/java/com/ishland/c2me/PreLaunchHandler.java
+index 18d25715..8aac04c5 100644
+--- a/src/main/java/com/ishland/c2me/PreLaunchHandler.java
++++ b/src/main/java/com/ishland/c2me/PreLaunchHandler.java
+@@ -24,7 +24,6 @@
+ 
+ package com.ishland.c2me;
+ 
+-import net.fabricmc.loader.api.entrypoint.PreLaunchEntrypoint;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ import org.spongepowered.asm.mixin.MixinEnvironment;
+@@ -36,9 +35,8 @@ import java.util.HashSet;
+ import java.util.List;
+ import java.util.Set;
+ 
+-public class PreLaunchHandler implements PreLaunchEntrypoint {
+-    @Override
+-    public void onPreLaunch() {
++public class PreLaunchHandler {
++    static void onPreLaunch() {
+         if (Boolean.getBoolean("com.ishland.c2me.mixin.doAudit")) {
+             Logger auditLogger = LoggerFactory.getLogger("C2ME Mixin Audit");
+             try {
+@@ -61,7 +59,11 @@ public class PreLaunchHandler implements PreLaunchEntrypoint {
+                     }
+                     for (String s : unhandled) {
+                         auditLogger.info("Loading class {}", s);
+-                        MixinService.getService().getClassProvider().findClass(s, false);
++                        try {
++                            MixinService.getService().getClassProvider().findClass(s, false);
++                        } catch (ClassNotFoundException e) {
++                            auditLogger.warn("Failed to find class {}", s, e);
++                        }
+                     }
+                     for (Object config : configs) {
+                         for (String unhandledTarget : (Set<String>) getUnhandledTargetsMethod.invoke(config)) {
+diff --git a/src/main/resources/META-INF/neoforge.mods.toml b/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..61f6c102
+--- /dev/null
++++ b/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,37 @@
++modLoader="javafml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me"
++version="${version}"
++displayName="Concurrent Chunk Management Engine"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++description='''A NeoForge mod designed to improve the chunk performance of Minecraft.'''
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[dependencies.c2me]]
++modId = "minecraft"
++type = "required"
++versionRange = "[1.21.6-rc1,)"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me]]
++modId = "dynview"
++type = "discouraged"
++reason = "keeping virtually every chunk from unloading when the server is running for a whole minute or even longer"
++ordering = "NONE"
++side = "BOTH"
++
++[[dependencies.c2me]]
++modId = "betterchunkloading"
++type = "discouraged"
++reason = "causes the world to save infinitely"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/src/main/resources/fabric.mod.json b/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index bf73b870..00000000
+--- a/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,42 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2me",
+-  "version": "${version}",
+-  "name": "Concurrent Chunk Management Engine",
+-  "description": "A Fabric mod designed to improve the chunk performance of Minecraft.",
+-  "authors": [
+-    "RelativityMC",
+-    "ishland"
+-  ],
+-  "contact": {
+-    "sources": "https://github.com/RelativityMC/C2ME-fabric",
+-    "issues": "https://github.com/RelativityMC/C2ME-fabric/issues",
+-    "discord": "https://discord.gg/Kdy8NM5HW4",
+-    "homepage": "https://modrinth.com/mod/c2me-fabric"
+-  },
+-  "license": "MIT",
+-  "icon": "assets/c2me/icon.png",
+-  "environment": "*",
+-  "entrypoints": {
+-    "main": [
+-      "com.ishland.c2me.C2MEMod"
+-    ],
+-    "preLaunch": [
+-      "com.ishland.c2me.PreLaunchHandler"
+-    ]
+-  },
+-  "depends": {
+-    "fabricloader": ">=0.18.3",
+-    "java": ">=25",
+-    "minecraft": ">1.21.11",
+-    "c2me-base": "*"
+-  },
+-  "conflicts": {
+-    "dynview": "*",
+-    "betterchunkloading": "*"
+-  },
+-  "breaks": {
+-    "tic_tacs": "*",
+-    "optifabric": "*"
+-  }
+-}
+diff --git a/tests/build.gradle b/tests/build.gradle
+index b6667690..2d169c38 100644
+--- a/tests/build.gradle
++++ b/tests/build.gradle
+@@ -1,5 +1,5 @@
+ allprojects {
+-    apply plugin: 'fabric-loom'
++    apply plugin: 'org.relativitymc.neo-loom-remap'
+     apply plugin: 'java-library'
+ 
+     java {
+@@ -21,6 +21,7 @@ allprojects {
+             url = "https://www.cursemaven.com"
+             content { includeGroup "curse.maven" }
+         }
++        maven { url = "https://maven.neoforged.net/releases/" }
+     }
+     loom {
+         accessWidenerPath = project(":c2me-base").file("src/main/resources/c2me-base.accesswidener")
+@@ -33,8 +34,11 @@ allprojects {
+     }
+     dependencies {
+         minecraft "com.mojang:minecraft:${project.minecraft_version}"
+-        mappings "org.relativitymc:modern-yarn:${project.yarn_mappings}:v2"
+-        modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
++        mappings loom.layered {
++            it.mappings("org.relativitymc:modern-yarn:$project.yarn_mappings:v2")
++            it.mappings("org.relativitymc:modern-yarn-mappings-patch-neoforge:$project.yarn_mappings_patch_neoforge_version")
++        }
++        forgeUserdev "net.neoforged:neoforge:${project.forge_version}:userdev"
+         implementation "com.ibm.async:asyncutil:${async_util_version}"
+ 
+         implementation platform("org.lwjgl:lwjgl-bom:${lwjgl_version}")
+@@ -44,7 +48,7 @@ allprojects {
+     processResources {
+         inputs.property "version", version
+ 
+-        filesMatching("fabric.mod.json") {
++        filesMatching("META-INF/neoforge.mods.toml") {
+             expand "version": version
+         }
+     }
+diff --git a/tests/c2me-test/build.gradle b/tests/c2me-test/build.gradle
+index 3670ad4b..6b2d6e22 100644
+--- a/tests/c2me-test/build.gradle
++++ b/tests/c2me-test/build.gradle
+@@ -48,6 +48,8 @@ afterEvaluate {
+     runTestC2MEServer.configure {
+         doFirst {
+             standardOutput = new RedirectingOutputStream(project, getName())
++            new File(project.getProjectDir(), "build/resources/main").mkdirs()
++            new File(project.getProjectDir(), "build/classes/java/main").mkdirs()
+         }
+         onlyIf {
+             !getRootProject().getProjectDir().toPath().relativize(project.getBuildDir().toPath()).resolve("testServer").toFile().isDirectory()
+diff --git a/tests/c2me-test/src/main/resources/META-INF/neoforge.mods.toml b/tests/c2me-test/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..5c62edb0
+--- /dev/null
++++ b/tests/c2me-test/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,21 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2me_testc2meserver"
++version="${version}"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[dependencies.c2me_testc2meserver]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/mixin/TestMixinPlugin.java b/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/mixin/TestMixinPlugin.java
+index 1b19d954..547d6125 100644
+--- a/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/mixin/TestMixinPlugin.java
++++ b/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/mixin/TestMixinPlugin.java
+@@ -24,8 +24,6 @@
+ 
+ package com.ishland.c2me.tests.testmod.mixin;
+ 
+-import net.fabricmc.api.EnvType;
+-import net.fabricmc.loader.api.FabricLoader;
+ import org.objectweb.asm.tree.ClassNode;
+ import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
+ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+@@ -50,10 +48,6 @@ public class TestMixinPlugin implements IMixinConfigPlugin {
+     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+         if (mixinClassName.startsWith("com.ishland.c2me.tests.testmod.mixin.pregen."))
+             return doPreGen;
+-        if (mixinClassName.startsWith("com.ishland.c2me.tests.testmod.mixin.fix.client."))
+-            return FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT;
+-        if (mixinClassName.startsWith("com.ishland.c2me.tests.testmod.mixin.fix.remapper_being_broken."))
+-            return FabricLoader.getInstance().isDevelopmentEnvironment();
+         return true;
+     }
+ 
+diff --git a/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/mixin/fix/MixinFixDevLaunch.java b/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/mixin/fix/MixinFixDevLaunch.java
+deleted file mode 100644
+index bec47beb..00000000
+--- a/tests/test-mod/src/main/java/com/ishland/c2me/tests/testmod/mixin/fix/MixinFixDevLaunch.java
++++ /dev/null
+@@ -1,54 +0,0 @@
+-/*
+- * The MIT License (MIT)
+- *
+- * Copyright (c) 2021-2026 ishland
+- *
+- * Permission is hereby granted, free of charge, to any person obtaining a copy
+- * of this software and associated documentation files (the "Software"), to deal
+- * in the Software without restriction, including without limitation the rights
+- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+- * copies of the Software, and to permit persons to whom the Software is
+- * furnished to do so, subject to the following conditions:
+- *
+- * The above copyright notice and this permission notice shall be included in
+- * all copies or substantial portions of the Software.
+- *
+- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+- * THE SOFTWARE.
+- */
+-
+-package com.ishland.c2me.tests.testmod.mixin.fix;
+-
+-import net.fabricmc.loader.api.FabricLoader;
+-import org.spongepowered.asm.mixin.Dynamic;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Pseudo;
+-import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Redirect;
+-
+-@Pseudo
+-@Mixin(targets = {
+-        "supercoder79.ecotones.Ecotones",
+-        "supercoder79.ecotones.util.RegistryReport",
+-        "supercoder79.ecotones.util.AiLog"
+-})
+-public class MixinFixDevLaunch {
+-
+-    @Dynamic
+-    @Redirect(method = "*", at = @At(value = "INVOKE", target = "Lnet/fabricmc/loader/api/FabricLoader;isDevelopmentEnvironment()Z", remap = false), require = 0)
+-    private boolean redirectDevEnvironment(FabricLoader unused) {
+-        return false;
+-    }
+-
+-    @Dynamic
+-    @Redirect(method = "*", at = @At(value = "INVOKE", target = "Lnet/fabricmc/loader/api/FabricLoader;isDevelopmentEnvironment()Z", remap = false), require = 0)
+-    private static boolean redirectDevEnvironmentStatic(FabricLoader unused) {
+-        return false;
+-    }
+-
+-}
+diff --git a/tests/test-mod/src/main/resources/META-INF/neoforge.mods.toml b/tests/test-mod/src/main/resources/META-INF/neoforge.mods.toml
+new file mode 100644
+index 00000000..c932203a
+--- /dev/null
++++ b/tests/test-mod/src/main/resources/META-INF/neoforge.mods.toml
+@@ -0,0 +1,24 @@
++modLoader="lowcodefml"
++loaderVersion="*"
++license="MIT"
++issueTrackerURL="https://github.com/RelativityMC/C2ME-neoforge/issues"
++clientSideOnly = false
++showAsResourcePack = false
++showAsDataPack = false
++
++[[mods]]
++modId="c2metests"
++version="${version}"
++logoFile="assets/c2me/icon.png"
++authors="RelativityMC, ishland"
++displayURL = "https://github.com/RelativityMC/C2ME-neoforge"
++
++[[mixins]]
++config = "c2metests.mixins.json"
++
++[[dependencies.c2metests]]
++modId = "minecraft"
++type = "required"
++versionRange = "*"
++ordering = "NONE"
++side = "BOTH"
+diff --git a/tests/test-mod/src/main/resources/c2metests.mixins.json b/tests/test-mod/src/main/resources/c2metests.mixins.json
+index 8b5ef320..4ae40613 100644
+--- a/tests/test-mod/src/main/resources/c2metests.mixins.json
++++ b/tests/test-mod/src/main/resources/c2metests.mixins.json
+@@ -9,12 +9,10 @@
+     "IServerChunkManager",
+     "IThreadedAnvilChunkStorage",
+     "MixinWorldView",
+-    "fix.MixinFixDevLaunch",
+     "fix.client.MixinEntityModelLayers",
+     "fix.client.MixinMain",
+     "fix.logspam.MixinUniformHeightProvider",
+     "fix.mem_effects.MixinIngredient",
+-    "fix.remapper_being_broken.MixinGeneralUtils",
+     "pregen.MixinCrashReport",
+     "pregen.MixinMain",
+     "pregen.MixinMinecraftDedicatedServer",
+diff --git a/tests/test-mod/src/main/resources/fabric.mod.json b/tests/test-mod/src/main/resources/fabric.mod.json
+deleted file mode 100644
+index e71383af..00000000
+--- a/tests/test-mod/src/main/resources/fabric.mod.json
++++ /dev/null
+@@ -1,19 +0,0 @@
+-{
+-  "schemaVersion": 1,
+-  "id": "c2metests",
+-  "version": "${version}",
+-  "authors": [
+-    "ishlandbukkit",
+-    "ishland"
+-  ],
+-  "license": "MIT",
+-  "environment": "*",
+-  "entrypoints": {
+-    "main": [
+-      "com.ishland.c2me.tests.testmod.C2METestMod"
+-    ]
+-  },
+-  "mixins": [
+-    "c2metests.mixins.json"
+-  ]
+-}
+diff --git a/tests/vanilla-test/build.gradle b/tests/vanilla-test/build.gradle
+index 19faf4be..93c9b938 100644
+--- a/tests/vanilla-test/build.gradle
++++ b/tests/vanilla-test/build.gradle
+@@ -41,7 +41,7 @@ afterEvaluate {
+ }
+ 
+ dependencies {
+-    testmodImplementation project(path: ":tests:test-mod", configuration: "namedElements")
++    runtimeOnly project(path: ":tests:test-mod", configuration: "namedElements")
+ }
+ 
+ test {

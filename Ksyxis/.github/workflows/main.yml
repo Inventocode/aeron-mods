@@ -1,0 +1,96 @@
+# Ksyxis is a third-party mod for Minecraft Java Edition that
+# speed ups your world loading by removing unneeded chunks.
+#
+# MIT License
+#
+# Copyright (c) 2021-2026 VidTu
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+# SPDX-License-Identifier: MIT
+
+name: 'Build (Main)'
+permissions: { }
+concurrency:
+  group: 'main'
+on:
+  push:
+    branches: [ 'main' ]
+  workflow_dispatch:
+jobs:
+  main:
+    name: 'Build (Main)'
+    runs-on: 'ubuntu-24.04'
+    timeout-minutes: 15
+    permissions:
+      contents: 'write'
+    env:
+      GRADLE_OPTS: '-Dorg.gradle.java.installations.auto-download=false'
+    steps:
+      - name: 'Checkout'
+        timeout-minutes: 1
+        uses: 'actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0' # v7.0.0
+        with:
+          persist-credentials: false
+      - name: 'Setup JDK (8)'
+        timeout-minutes: 1
+        uses: 'actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520' # v5.4.0
+        with:
+          distribution: 'temurin'
+          java-version: '8.0.492+9'
+      - name: 'Setup JDK (25)'
+        timeout-minutes: 1
+        uses: 'actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520' # v5.4.0
+        with:
+          distribution: 'temurin'
+          java-version: '25.0.3+9'
+      - name: 'Setup Gradle'
+        timeout-minutes: 5
+        uses: 'gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92' # v6.2.0
+        with:
+          # Generate with either:
+          # 1. Linux/macOS/Unix (OpenSSL): openssl rand -base64 32
+          # 2. Linux/macOS/Unix: cat /dev/random | head -c32 | base64
+          # 3. Windows (PowerShell): $bytes=New-Object byte[] 32;[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes);[Convert]::ToBase64String($bytes)
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          dependency-graph: 'generate-and-submit'
+      - name: 'Build (Main)'
+        timeout-minutes: 15
+        run: './gradlew assemble'
+      - name: 'Upload JAR'
+        timeout-minutes: 1
+        uses: 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a' # v7.0.1
+        with:
+          path: 'build/libs/*.jar'
+          if-no-files-found: 'error'
+          archive: false
+      - name: 'Build Debug (Main)'
+        timeout-minutes: 15
+        run: './gradlew -Pru.vidtu.ksyxis.debug=true assemble'
+      - name: 'Upload Debug JARs'
+        timeout-minutes: 1
+        uses: 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a' # v7.0.1
+        with:
+          name: 'Debug JARs'
+          path: |
+            build/libs/jar/*.jar
+            build/libs/javadocJar/*.jar
+            build/libs/sourcesJar/*.jar
+          compression-level: 9
+          if-no-files-found: 'error'

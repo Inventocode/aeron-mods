@@ -1,0 +1,40 @@
+package com.github.cao.awa.sepals;
+
+import com.github.cao.awa.sepals.command.SepalsDebugCommand;
+import com.github.cao.awa.sepals.command.SepalsConfigCommand;
+import com.github.cao.awa.sepals.command.SepalsTestCommand;
+import com.github.cao.awa.sepals.event.server.ServerStartingEvent;
+import com.github.cao.awa.sepals.transform.mixin.handler.SepalsMixinHandler;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.ModContainer;
+
+import java.util.Optional;
+import java.util.Set;
+
+public class SepalsFabric implements ModInitializer {
+    @Override
+    public void onInitialize() {
+        Sepals.loadingPlatform = "fabric";
+
+        Sepals.LOADED_MODS = Optional.of(FabricLoader.getInstance().getAllMods()).map(mods -> {
+            Set<String> modsSet = new ObjectLinkedOpenHashSet<>();
+            for (ModContainer mod : mods) {
+                modsSet.add(mod.getMetadata().getId());
+            }
+            return modsSet;
+        }).orElseGet(ObjectLinkedOpenHashSet::new);
+
+        SepalsMixinHandler.startPostProcess();
+
+        Sepals.init();
+
+        ServerStartingEvent.listen(server -> {
+            Sepals.LOGGER.info("Registering commands");
+            SepalsDebugCommand.register(server);
+            SepalsConfigCommand.register(server.getCommandManager().getDispatcher());
+            SepalsTestCommand.register(server.getCommandManager().getDispatcher());
+        });
+    }
+}
