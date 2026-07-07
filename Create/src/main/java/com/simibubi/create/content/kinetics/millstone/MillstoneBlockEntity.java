@@ -6,6 +6,8 @@ import java.util.Optional;
 import com.simibubi.create.AllBlockEntityTypes;
 import com.simibubi.create.AllRecipeTypes;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.content.production.ProductionCell;
+import com.simibubi.create.content.production.ProductionCellManager;
 import com.simibubi.create.content.kinetics.belt.behaviour.DirectBeltInputBehaviour;
 import com.simibubi.create.foundation.advancement.AllAdvancements;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
@@ -85,6 +87,13 @@ public class MillstoneBlockEntity extends KineticBlockEntity implements Clearabl
 
 	@Override
 	public void tick() {
+		if (level != null && !level.isClientSide) {
+			ProductionCell cell = ProductionCellManager.getCell(level, worldPosition);
+			if (cell != null && cell.isFormulaMode()) {
+				return;
+			}
+		}
+
 		super.tick();
 
 		if (getSpeed() == 0)

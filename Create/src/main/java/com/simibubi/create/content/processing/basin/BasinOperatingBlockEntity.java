@@ -7,6 +7,8 @@ import java.util.Set;
 
 import com.simibubi.create.Create;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.content.production.ProductionCell;
+import com.simibubi.create.content.production.ProductionCellManager;
 import com.simibubi.create.foundation.advancement.CreateAdvancement;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.simple.DeferralBehaviour;
@@ -61,6 +63,13 @@ public abstract class BasinOperatingBlockEntity extends KineticBlockEntity {
 			onBasinRemoved();
 			sendData();
 			return;
+		}
+
+		if (level != null && !level.isClientSide) {
+			ProductionCell cell = ProductionCellManager.getCell(level, worldPosition);
+			if (cell != null && cell.isFormulaMode()) {
+				return;
+			}
 		}
 
 		super.tick();
