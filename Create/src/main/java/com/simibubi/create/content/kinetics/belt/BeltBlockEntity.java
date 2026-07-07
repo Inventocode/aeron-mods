@@ -26,6 +26,8 @@ import com.simibubi.create.content.kinetics.belt.transport.BeltTunnelInteraction
 import com.simibubi.create.content.kinetics.belt.transport.ItemHandlerBeltSegment;
 import com.simibubi.create.content.kinetics.belt.transport.TransportedItemStack;
 import com.simibubi.create.content.logistics.tunnel.BrassTunnelBlockEntity;
+import com.simibubi.create.content.production.ProductionCell;
+import com.simibubi.create.content.production.ProductionCellManager;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.inventory.VersionedInventoryTrackerBehaviour;
 
@@ -109,6 +111,13 @@ public class BeltBlockEntity extends KineticBlockEntity implements Clearable {
 
 	@Override
 	public void tick() {
+		if (level != null && !level.isClientSide) {
+			ProductionCell cell = ProductionCellManager.getCell(level, worldPosition);
+			if (cell != null && cell.isFormulaMode()) {
+				return;
+			}
+		}
+
 		// Init belt
 		if (beltLength == 0)
 			BeltBlock.initBelt(level, worldPosition);
