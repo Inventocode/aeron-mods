@@ -160,6 +160,10 @@ public final class ComputerThread implements ComputerScheduler {
     private long minimumVirtualRuntime = 0;
 
     public ComputerThread(int threadCount) {
+        this(getRecommendedThreadCount(threadCount), true);
+    }
+
+    private ComputerThread(int threadCount, boolean environmentAdjusted) {
         workers = new WorkerThread[threadCount];
 
         // latency and minPeriod are scaled by 1 + floor(log2(threads)). We can afford to execute tasks for
@@ -167,6 +171,18 @@ public final class ComputerThread implements ComputerScheduler {
         var factor = 64 - Long.numberOfLeadingZeros(workers.length);
         latency = DEFAULT_LATENCY * factor;
         minPeriod = DEFAULT_MIN_PERIOD * factor;
+    }
+
+    public static int getRecommendedThreadCount(int requested) {
+        long maxMemory = Runtime.getRuntime().maxMemory();
+        int processors = Runtime.getRuntime().availableProcessors();
+        if (maxMemory > 0 && maxMemory < 2L * 1024 * 1024 * 1024) {
+            return Math.min(1, Math.max(1, processors / 4));
+        }
+        if (maxMemory > 0 && maxMemory < 4L * 1024 * 1024 * 1024) {
+            return Math.min(2, Math.max(1, processors / 2));
+        }
+        return requested;
     }
 
     @Override

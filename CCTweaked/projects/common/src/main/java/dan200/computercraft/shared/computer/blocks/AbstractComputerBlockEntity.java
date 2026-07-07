@@ -51,6 +51,10 @@ public abstract class AbstractComputerBlockEntity extends BlockEntity implements
     boolean startOn = false;
     private boolean fresh = false;
 
+    private int idleTickCounter = 0;
+    private static final int IDLE_THROTTLE = 2;
+    private static final double PLAYER_NEARBY_RANGE = 64.0;
+
     private int invalidSides = 0;
     private final ComponentAccess<IPeripheral> peripherals = PlatformHelper.get().createPeripheralAccess(this, d -> invalidSides |= 1 << d.ordinal());
 
@@ -81,6 +85,15 @@ public abstract class AbstractComputerBlockEntity extends BlockEntity implements
         return Container.DEFAULT_DISTANCE_LIMIT;
     }
 
+    private boolean hasPlayerNearby() {
+        var level = getLevel();
+        if (level == null || level.isClientSide) return true;
+        var pos = getBlockPos();
+        return level.getNearestPlayer(
+            pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
+            PLAYER_NEARBY_RANGE, false) != null;
+    }
+
     public boolean isUsable(Player player) {
         return getFamily().checkUsable(player)
             && BaseContainerBlockEntity.canUnlock(player, lockCode, getDisplayName())
@@ -90,6 +103,14 @@ public abstract class AbstractComputerBlockEntity extends BlockEntity implements
     protected void serverTick() {
         if (getLevel().isClientSide) return;
         if (computerID < 0 && !startOn) return; // Don't tick if we don't need a computer!
+
+        // 低性能服务端：无玩家附近时隔 tick 执行
+        if (!hasPlayerNearby()) {
+            if (++idleTickCounter < IDLE_THROTTLE) return;
+            idleTickCounter = 0;
+        } else {
+            idleTickCounter = 0;
+        }
 
         var computer = createServerComputer();
 
