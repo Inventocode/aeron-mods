@@ -230,6 +230,15 @@ public class ModernFixEarlyConfig {
 
     private static final boolean isDevEnv = ModernFixPlatformHooks.INSTANCE.isDevEnv();
 
+    /**
+     * 检测是否为低内存环境（JVM 最大堆内存 < 4GB）。
+     * 用于在 Android 手机 / PRoot / 低配 VPS 上自动应用保守配置。
+     */
+    private static boolean isLowMemoryEnvironment() {
+        long maxMemory = Runtime.getRuntime().maxMemory();
+        return maxMemory > 0 && maxMemory < 4L * 1024 * 1024 * 1024;
+    }
+
     private static class DefaultSettingMapBuilder extends ImmutableMap.Builder<String, Boolean> {
         public DefaultSettingMapBuilder putConditionally(BooleanSupplier condition, String k, Boolean v) {
             if(condition.getAsBoolean())
@@ -273,6 +282,10 @@ public class ModernFixEarlyConfig {
             .putConditionally(() -> !isFabric, "mixin.bugfix.fix_config_crashes", true)
             .putConditionally(() -> !isFabric, "mixin.bugfix.forge_at_inject_error", true)
             .putConditionally(() -> !isFabric, "mixin.feature.registry_event_progress", false)
+            // 低内存/手机服务器优化：减少冗余保存、降低内存占用
+            .putConditionally(ModernFixEarlyConfig::isLowMemoryEnvironment, "mixin.bugfix.skip_redundant_saves", true)
+            .putConditionally(ModernFixEarlyConfig::isLowMemoryEnvironment, "mixin.perf.deduplicate_location", true)
+            .putConditionally(ModernFixEarlyConfig::isLowMemoryEnvironment, "mixin.perf.clear_mixin_classinfo", true)
             .build();
 
     private ModernFixEarlyConfig(File file) {
