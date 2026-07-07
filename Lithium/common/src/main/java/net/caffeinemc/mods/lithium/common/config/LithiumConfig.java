@@ -73,6 +73,7 @@ public class LithiumConfig {
      */
     public static LithiumConfig load(File file) {
         LithiumConfig config = new LithiumConfig();
+        boolean lowMemory = isLowMemoryEnvironment();
 
         if (file.exists()) {
             Properties props = new Properties();
@@ -83,13 +84,25 @@ public class LithiumConfig {
                 throw new RuntimeException("Could not load config file", e);
             }
 
+            // 在低内存环境下，先应用手机服务器预设，再让用户配置覆盖
+            if (lowMemory) {
+                applyPhoneServerDefaults(config);
+                LOGGER.info("Applied Lithium phone-server preset (low memory detected)");
+            }
             config.readProperties(props);
 
         } else {
             try {
-                writeDefaultConfig(file);
+                if (lowMemory) {
+                    writePhoneServerConfig(file);
+                } else {
+                    writeDefaultConfig(file);
+                }
             } catch (IOException e) {
                 LOGGER.warn("Could not write default configuration file", e);
+            }
+            if (lowMemory) {
+                applyPhoneServerDefaults(config);
             }
         }
         PlatformMixinOverrides.getInstance().applyModOverrides().forEach(config::applyModOverride);
@@ -98,6 +111,33 @@ public class LithiumConfig {
 
         return config;
 
+    }
+
+    /**
+     * 检测是否为低内存环境（JVM 最大堆内存 < 4GB）。
+     * 用于在 Android 手机 / PRoot / 低配 VPS 上自动应用保守配置。
+     */
+    private static boolean isLowMemoryEnvironment() {
+        long maxMemory = Runtime.getRuntime().maxMemory();
+        return maxMemory > 0 && maxMemory < 4L * 1024 * 1024 * 1024;
+    }
+
+    /**
+     * 从资源文件加载手机服务器预设并应用到配置。
+     */
+    private static void applyPhoneServerDefaults(LithiumConfig config) {
+        InputStream phonePresetStream = LithiumConfig.class.getResourceAsStream("/assets/lithium/lithium-phone-server.properties");
+        if (phonePresetStream == null) {
+            LOGGER.warn("Lithium phone-server preset not found in resources");
+            return;
+        }
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(phonePresetStream))) {
+            Properties props = new Properties();
+            props.load(reader);
+            config.readProperties(props);
+        } catch (IOException e) {
+            LOGGER.warn("Could not load Lithium phone-server preset", e);
+        }
     }
 
     /**
@@ -261,6 +301,36 @@ public class LithiumConfig {
             writer.write("# https://github.com/CaffeineMC/lithium-fabric/wiki/Configuration-File\n");
             writer.write("#\n");
             writer.write("# By default, this file will be empty except for this notice.\n");
+        }
+    }
+
+    private static void writePhoneServerConfig(File file) throws IOException {
+        File dir = file.getParentFile();
+
+        if (!dir.exists()) {
+            if (!dir.mkdirs()) {
+                throw new IOException("Could not create parent directories");
+            }
+        } else if (!dir.isDirectory()) {
+            throw new IOException("The parent file is not a directory");
+        }
+
+        InputStream presetStream = LithiumConfig.class.getResourceAsStream("/assets/lithium/lithium-phone-server.properties");
+        if (presetStream == null) {
+            writeDefaultConfig(file);
+            return;
+        }
+
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(presetStream));
+             Writer writer = new FileWriter(file)) {
+            writer.write("# Lithium configuration file for low-memory/ARM phone servers.\n");
+            writer.write("# This preset was auto-applied because the JVM max heap is below 4GB.\n");
+            writer.write("# You can override any option below; see lithium-neoforge-mixin-config.md for details.\n\n");
+            String line;
+            while ((line = reader.readLine()) != null) {
+                writer.write(line);
+                writer.write('\n');
+            }
         }
     }
 
